@@ -566,7 +566,7 @@ const REPORTER_MAX = 400;
 // The name of a cookie of the company fittcore's session (fittcoreCookies).
 const FITTCORE_COOKIE = /^(?:__Secure-|__Host-)?paperclip-[A-Za-z0-9_-]+\.(?:session_token|session_data|dont_remember)$/;
 
-«type Challenge = { id: string; secret: string; code: string; url: string; expires: number; interval: number; next: number };
+«type Challenge = { id: string; secret: string; code: string; url: string; expires: number; interval: number; next: number; auto: boolean };
 type Held = { ref: string; cookie: string; sessionExpires: number; token: string; tokenExpires: number; name: string; challenge: Challenge | null };
 type Me = { key: string; ref: string; until: number; email: string };
 »
@@ -578,6 +578,10 @@ const held«: Map<string, Held>» = new Map();
 let closedUntil = 0;
 let openUntil = 0;
 let sweeping = false;
+// Whether the company fittcore approves a challenge by itself (auto_approved: true, DV's
+// does for the company's own users, 30 Nov 2026), as its last answer said; null until
+// it has answered one.
+let approvesItself«: boolean | null» = null;
 
 export const dynamic = "force-dynamic";
 
@@ -845,8 +849,44 @@ async function relay(res«: Response», h«: Held | null») {
   return json(res.status, data, extra);
 }
 
+// shown is what the browser hears of a challenge. One the fittcore approves by itself has
+// nothing for the user to check or open: no code, no link.
 function shown(c«: Challenge») {
+  if (c.auto) return { auto: true, expires: c.expires, interval: c.interval };
   return { code: c.code, url: c.url, expires: c.expires, interval: c.interval };
+}
+
+// pollOnce asks the fittcore once for the token of the user's challenge, at its pace.
+async function pollOnce(h«: Held») {
+  const c = h.challenge;
+  if (!c || c.expires <= Date.now()) {
+    h.challenge = null;
+    return json(200, { ready: false, expired: true });
+  }
+  if (Date.now() < c.next) return json(200, { ready: false, pending: shown(c) });
+  c.next = Date.now() + c.interval;
+  const res = await call("POST", "/auth/challenges/" + c.id + "/token", null, { poll_secret: c.secret });
+  if (!res) return notOpen();
+  const v = await res.json().catch(() => null);
+  if (res.status === 200 && v && typeof v.access_token === "string" && SECRET.test(v.access_token)) {
+    const expires = Date.parse(v.expires_at);
+    h.token = v.access_token;
+    h.tokenExpires = Number.isNaN(expires) ? Date.now() + 8 * 3600 * 1000 : expires;
+    h.name = v.approved_by && typeof v.approved_by.display_name === "string" ? v.approved_by.display_name : "";
+    h.challenge = null;
+    startSweep();
+    return json(200, { ready: true, name: h.name });
+  }
+  const code = v && v.error;
+  if (res.status === 428 || code === "authorization_pending") return json(200, { ready: false, pending: shown(c) });
+  if (res.status === 429 || code === "slow_down") {
+    c.interval += 3000;
+    c.next = Date.now() + c.interval;
+    return json(200, { ready: false, pending: shown(c) });
+  }
+  h.challenge = null;
+  if (res.status === 403) return json(200, { ready: false, denied: true });
+  return json(200, { ready: false, expired: true });
 }
 
 // me answers the session behind the request, or the Response that ends it.
@@ -922,13 +962,22 @@ async function ticketOp(op«: string», request«: Request») {
     h.challenge = null;
     return json(200, { ready: false });
   }
+  // login starts the user's challenge. quiet is the widget's own ask, made without a press
+  // when 📋 opens without a token or the token is gone (DV, 30 Nov 2026): it goes on only
+  // where the fittcore approves by itself. Elsewhere it starts nothing the user would have
+  // to approve, and the window asks for the press as it always did; a fittcore that said
+  // so is not asked again for such an ask.
   if (op === "login") {
     if (h.token) return json(200, { ready: true, name: h.name });
     if (typeof b.project !== "string" || !PROJECT.test(b.project)) return json(400, { error: "invalid_request" });
+    const quiet = b.quiet === true;
     const pending = h.challenge;
     if (pending && pending.expires > Date.now()) return json(200, { ready: false, pending: shown(pending) });
+    if (quiet && approvesItself === false) return json(200, { ready: false, manual: true });
     const res = await call("POST", "/auth/challenges", null, { project_id: b.project, app_user_ref: h.ref, client_name: CLIENT_NAME }, undefined, fittcoreCookies(h.cookie));
     if (!res) return notOpen();
+    // 403 access_denied: the fittcore does not take this user as the company's. The
+    // browser hears it as it is.
     if (res.status !== 201 && res.status !== 200) return relay(res, null);
     const v = await res.json().catch(() => null);
     if (!v || typeof v.challenge_id !== "string" || !TICKET.test(v.challenge_id) || typeof v.poll_secret !== "string" ||
@@ -936,6 +985,10 @@ async function ticketOp(op«: string», request«: Request») {
       typeof v.approval_url !== "string" || !/^https?:\/\//.test(v.approval_url)) {
       return json(502, { error: "bad_answer", message: "" });
     }
+    const auto = v.auto_approved === true;
+    approvesItself = auto;
+    // Nobody saw this challenge's code: it is let go, and the window asks for the press.
+    if (quiet && !auto) return json(200, { ready: false, manual: true });
     const expires = Date.parse(v.expires_at);
     h.challenge = {
       id: v.challenge_id,
@@ -945,41 +998,16 @@ async function ticketOp(op«: string», request«: Request») {
       expires: Number.isNaN(expires) ? Date.now() + 10 * 60 * 1000 : expires,
       interval: Math.max(3, Number(v.interval_seconds) || 3) * 1000,
       next: 0,
+      auto,
     };
     startSweep();
+    // Approved already: its token is there to take now.
+    if (auto) return pollOnce(h);
     return json(200, { ready: false, pending: shown(h.challenge) });
   }
   if (op === "poll") {
     if (h.token) return json(200, { ready: true, name: h.name });
-    const c = h.challenge;
-    if (!c || c.expires <= Date.now()) {
-      h.challenge = null;
-      return json(200, { ready: false, expired: true });
-    }
-    if (Date.now() < c.next) return json(200, { ready: false, pending: shown(c) });
-    c.next = Date.now() + c.interval;
-    const res = await call("POST", "/auth/challenges/" + c.id + "/token", null, { poll_secret: c.secret });
-    if (!res) return notOpen();
-    const v = await res.json().catch(() => null);
-    if (res.status === 200 && v && typeof v.access_token === "string" && SECRET.test(v.access_token)) {
-      const expires = Date.parse(v.expires_at);
-      h.token = v.access_token;
-      h.tokenExpires = Number.isNaN(expires) ? Date.now() + 8 * 3600 * 1000 : expires;
-      h.name = v.approved_by && typeof v.approved_by.display_name === "string" ? v.approved_by.display_name : "";
-      h.challenge = null;
-      startSweep();
-      return json(200, { ready: true, name: h.name });
-    }
-    const code = v && v.error;
-    if (res.status === 428 || code === "authorization_pending") return json(200, { ready: false, pending: shown(c) });
-    if (res.status === 429 || code === "slow_down") {
-      c.interval += 3000;
-      c.next = Date.now() + c.interval;
-      return json(200, { ready: false, pending: shown(c) });
-    }
-    h.challenge = null;
-    if (res.status === 403) return json(200, { ready: false, denied: true });
-    return json(200, { ready: false, expired: true });
+    return pollOnce(h);
   }
 
   // submit

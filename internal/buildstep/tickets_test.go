@@ -55,6 +55,12 @@ type fakeSite struct {
 	// emails is the email the fittcore gives for a user: uid@aec.test unless set here,
 	// and none at all when set to "".
 	emails map[string]string
+	// auto is a fittcore that approves a challenge by itself and says so in its answer,
+	// auto_approved: true, as DV's does for the company's own users (DV, 30 Nov 2026).
+	auto bool
+	// outsiders are users the fittcore does not take as the company's: their challenge
+	// gets 403 access_denied.
+	outsiders map[string]bool
 }
 
 // challengeID is the id fakeSite gives the challenge it starts for the user ref.
@@ -78,7 +84,7 @@ func (f *fakeSite) got(prefix string) []siteCall {
 func (f *fakeSite) widgetCalls() []siteCall { return f.got("/api/site/widget/v1") }
 
 func newFakeSite(t *testing.T) *fakeSite {
-	f := &fakeSite{sessions: map[string]string{"s1": "u1", "s2": "u2", "s3": "u1"}, revoked: map[string]bool{}, polled: map[string]int{}, challenges: map[string]string{}}
+	f := &fakeSite{sessions: map[string]string{"s1": "u1", "s2": "u2", "s3": "u1"}, revoked: map[string]bool{}, polled: map[string]int{}, challenges: map[string]string{}, outsiders: map[string]bool{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
@@ -145,9 +151,17 @@ func newFakeSite(t *testing.T) *fakeSite {
 				AppUserRef string `json:"app_user_ref"`
 			}
 			_ = json.Unmarshal(raw, &b)
+			if f.outsiders[b.AppUserRef] {
+				answer(403, `{"error":"access_denied","message":"ไม่ใช่ผู้ใช้ของบริษัทนี้"}`)
+				return
+			}
 			f.challenges[challengeID(b.AppUserRef)] = b.AppUserRef
+			auto := ""
+			if f.auto {
+				auto = `,"auto_approved":true`
+			}
 			answer(201, `{"challenge_id":"`+challengeID(b.AppUserRef)+`","poll_secret":"secret-`+b.AppUserRef+`","user_code":"K7QD-M2XP",`+
-				`"approval_url":"http://site.test/widget-approve?code=K7QD-M2XP","expires_at":"2099-01-01T00:00:00Z","interval_seconds":3}`)
+				`"approval_url":"http://site.test/widget-approve?code=K7QD-M2XP","expires_at":"2099-01-01T00:00:00Z","interval_seconds":3`+auto+`}`)
 			return
 		case r.Method == "POST" && strings.HasPrefix(path, "/auth/challenges/wch_") && strings.HasSuffix(path, "/token"):
 			uid, known := f.challenges[strings.TrimSuffix(strings.TrimPrefix(path, "/auth/challenges/"), "/token")]
@@ -298,6 +312,12 @@ func openAt() step {
 	return step{Method: "GET", Target: "/api/fitt-feedback?op=open"}
 }
 
+// quietLoginAs is the widget's own ask for a token, made without a press: when 📋 opens
+// without one, or when the one it had is gone (DV, 30 Nov 2026).
+func quietLoginAs(cookie string) step {
+	return step{Method: "POST", Target: "/api/fitt-feedback?op=login", Cookie: cookie, Body: `{"project":"proj-xyz","quiet":true}`}
+}
+
 func pollAs(cookie string) step {
 	return step{Method: "POST", Target: "/api/fitt-feedback?op=poll", Cookie: cookie}
 }
@@ -440,6 +460,121 @@ func TestTicketWindowPollsAtFittcoresPace(t *testing.T) {
 	}
 	if n := len(site.got("/api/site/widget/v1/auth/challenges/" + challengeID("slow") + "/token")); n != 2 {
 		t.Errorf("the site was polled %d times, want 2", n)
+	}
+}
+
+// DV, 30 Nov 2026: DV's fittcore approves a challenge of one of the company's own users
+// by itself and says so (auto_approved: true). There the route polls at once and the user
+// is in: no code to check, no approval page to open. The token stays on the server.
+func TestTicketWindowLetsTheUserInWhereFittcoreApprovesByItself(t *testing.T) {
+	eachLayout(t, func(t *testing.T, route string) {
+		site := newFakeSite(t)
+		site.auto = true
+		me := "paperclip-default.session_token=s1"
+		a := runSteps(t, route, siteEnv(site), quietLoginAs(me), listAs(me))
+		if a[0].Status != 200 || !strings.Contains(a[0].Body, `"ready":true`) || !strings.Contains(a[0].Body, "สมชาย ใจดี") {
+			t.Errorf("the widget's own ask = %+v, want ready at once", a[0])
+		}
+		if a[1].Status != 200 || !strings.Contains(a[1].Body, tkTicket) {
+			t.Errorf("list = %+v", a[1])
+		}
+		for i, x := range a {
+			for _, never := range []string{"fsw_", "secret-", "wch_", "K7QD-M2XP", "widget-approve"} {
+				if strings.Contains(x.Body, never) {
+					t.Errorf("answer %d gave the browser %q: %s", i, never, x.Body)
+				}
+			}
+		}
+		if n := len(site.got("/api/site/widget/v1/auth/challenges/" + challengeID("u1") + "/token")); n != 1 {
+			t.Errorf("the site was polled %d times, want once, at once", n)
+		}
+	})
+}
+
+// While such a challenge waits for its token the browser hears so, with nothing to show
+// the user: no code, no link.
+func TestTicketWindowShowsNoCodeForAChallengeFittcoreApprovesByItself(t *testing.T) {
+	route := ticketRoute(t)
+	site := newFakeSite(t)
+	site.auto = true
+	site.sessions["slow"] = "slow"
+	me := "paperclip-default.session_token=slow"
+	a := runSteps(t, route, siteEnv(site), quietLoginAs(me), stateAs(me), step{Method: "POST", Target: "/api/fitt-feedback?op=poll", Cookie: me, Advance: 3100})
+	for i := 0; i < 2; i++ {
+		if a[i].Status != 200 || !strings.Contains(a[i].Body, `"auto":true`) || strings.Contains(a[i].Body, "K7QD-M2XP") || strings.Contains(a[i].Body, "widget-approve") {
+			t.Errorf("answer %d while it waits = %+v, want auto with no code", i, a[i])
+		}
+	}
+	if a[2].Status != 200 || !strings.Contains(a[2].Body, `"ready":true`) {
+		t.Errorf("poll = %+v", a[2])
+	}
+}
+
+// Where the fittcore does not say it approves by itself (a customer's site, such as NTC's)
+// the window works as it did. The widget's own ask starts nothing the user would have to
+// approve and shows no code, so the window asks for the press, and the press gets the
+// code. The route learns this from the first answer and asks the site no more for it.
+func TestTicketWindowAsksForThePressWhereFittcoreDoesNotApproveByItself(t *testing.T) {
+	route := ticketRoute(t)
+	site := newFakeSite(t)
+	s1, s2 := "paperclip-default.session_token=s1", "paperclip-default.session_token=s2"
+	a := runSteps(t, route, siteEnv(site), quietLoginAs(s1), quietLoginAs(s2), stateAs(s1), loginAs(s1), stateAs(s1))
+	for _, i := range []int{0, 1} {
+		if a[i].Status != 200 || a[i].Body != `{"ready":false,"manual":true}` {
+			t.Errorf("the widget's own ask %d = %+v, want the press asked for", i, a[i])
+		}
+	}
+	if a[2].Body != `{"ready":false}` {
+		t.Errorf("state after the widget's own ask = %+v, want no challenge shown", a[2])
+	}
+	for _, i := range []int{3, 4} {
+		if a[i].Status != 200 || !strings.Contains(a[i].Body, `"code":"K7QD-M2XP"`) || strings.Contains(a[i].Body, `"auto"`) {
+			t.Errorf("answer %d after the press = %+v, want the code", i, a[i])
+		}
+	}
+	if n := len(site.got("/api/site/widget/v1/auth/challenges")); n != 2 {
+		t.Errorf("the site got %d challenges, want 2: the first own ask and the press", n)
+	}
+}
+
+// DV, 30 Nov 2026: a user the fittcore does not take as the company's (not a member, or
+// not signed in to it) gets 403 access_denied when the challenge starts. The browser hears
+// it as it is, so the window can say to sign in to fittcore with the company's account,
+// never a code, and nothing is held for that user.
+func TestTicketWindowPassesOnThatFittcoreDoesNotTakeTheUser(t *testing.T) {
+	route := ticketRoute(t)
+	site := newFakeSite(t)
+	site.auto = true
+	site.outsiders["u1"] = true
+	me := "paperclip-default.session_token=s1"
+	a := runSteps(t, route, siteEnv(site), quietLoginAs(me), loginAs(me), stateAs(me))
+	for i := 0; i < 2; i++ {
+		if a[i].Status != 403 || !strings.Contains(a[i].Body, `"error":"access_denied"`) {
+			t.Errorf("ask %d = %+v, want 403 access_denied", i, a[i])
+		}
+	}
+	if a[2].Body != `{"ready":false}` {
+		t.Errorf("state = %+v, want nothing held", a[2])
+	}
+}
+
+// The token lives in the app server's memory, so a restart loses it (DV, 30 Nov 2026).
+// The widget asks again by itself, and where the fittcore approves by itself the user is
+// back in without a press.
+func TestTicketWindowLetsTheUserBackInAfterARestart(t *testing.T) {
+	route := ticketRoute(t)
+	site := newFakeSite(t)
+	site.auto = true
+	me := "paperclip-default.session_token=s1"
+	if a := runSteps(t, route, siteEnv(site), quietLoginAs(me), listAs(me)); a[1].Status != 200 {
+		t.Fatalf("before the restart: %+v", a)
+	}
+	a := runSteps(t, route, siteEnv(site), listAs(me), stateAs(me), quietLoginAs(me), listAs(me))
+	if a[0].Status != 401 || a[1].Body != `{"ready":false}` {
+		t.Errorf("after the restart: list %+v, state %+v, want no token", a[0], a[1])
+	}
+	if !strings.Contains(a[2].Body, `"ready":true`) || a[3].Status != 200 {
+		t.Errorf("asked again: %+v, list %+v, want back in", a[2], a[3])
 	}
 }
 
@@ -779,20 +914,63 @@ func TestTheWidgetNeverHoldsTheToken(t *testing.T) {
 }
 
 // Status words and reasons are fittcore's: status_label as it comes, customer_reason
-// only when DV wrote one. The widget words none of its own.
+// only when DV wrote one. Since 30 Nov 2026 (DV, for OKR's users) a plain line under each
+// status says what it means; it comes from the status code alone, never in place of
+// status_label, and the widget never makes up fittcore's own labels.
 func TestTheWidgetShowsFittcoresOwnWords(t *testing.T) {
 	for _, want := range []string{
 		`esc(f.status_label)`,
 		`f.status === "closed" && f.customer_reason ? "<p class='treply'><b>จาก DV</b> " + esc(f.customer_reason)`,
+		`function hint(f) { return typeof f.status === "string" && Object.prototype.hasOwnProperty.call(THINT, f.status) ? THINT[f.status] : ""; }`,
 	} {
 		if !strings.Contains(feedbackWidgetJS, want) {
 			t.Errorf("the widget lacks %s", want)
 		}
 	}
-	for _, never := range []string{"ได้รับแล้ว", "กำลังแก้", "รอตรวจ", "แก้แล้ว build", "ไม่ดำเนินการ", "ขึ้น UAT", "wontDoReason"} {
+	for _, never := range []string{"แก้แล้ว build", "ขึ้น UAT แล้ว build", "wontDoReason", "status_label.replace", "status_label.split"} {
 		if strings.Contains(feedbackWidgetJS, never) {
 			t.Errorf("the widget words a status itself: %q", never)
 		}
+	}
+}
+
+// DV, 30 Nov 2026: 📋 asks for the token by itself when it opens without one, and once
+// more by itself when the token is gone (the app restarted, the 8 hours are up, a 401 or
+// 403); only if that does not bring the list back does it ask the user, with the reason.
+// While a challenge the fittcore approves by itself waits, it says only "กำลังเชื่อมต่อ
+// fittcore…", never a code; a user the fittcore does not take as the company's is told to
+// sign in to fittcore with the company's account.
+func TestTheWidgetAsksForTheTokenByItself(t *testing.T) {
+	for _, want := range []string{
+		`{ project: PROJECT, quiet: true }`,
+		`"<div class='tempty' role='status'>กำลังเชื่อมต่อ fittcore…</div>"`,
+		`if (r.status === 403 && r.data.error === "access_denied") return show("denied");`,
+		`<b>ล็อกอิน fittcore ด้วยบัญชีของบริษัทก่อน</b>`,
+		`if (r.status === 200 && r.data.manual) return show("login", note);`,
+		`if (tk.again) return show("login", note);`,
+		`if (r.status === 401 || r.status === 403) return lost(`,
+		`show(p.auto ? "connecting" : "pending");`,
+	} {
+		if !strings.Contains(feedbackWidgetJS, want) {
+			t.Errorf("the widget lacks %s", want)
+		}
+	}
+}
+
+// DV, 30 Nov 2026, from OKR's users: "ประวัติการแก้ไข" read as nothing to them. The window
+// has "อยู่ระหว่างดำเนินการ" and "แก้ไขแล้ว" instead, a line between tickets, and a search.
+func TestTheWidgetSplitsWhatIsBeingDoneFromWhatIsFixed(t *testing.T) {
+	for _, want := range []string{
+		`data-tab='doing'>อยู่ระหว่างดำเนินการ`, `data-tab='done'>แก้ไขแล้ว`,
+		`<input type='search' class='tq'`, `tk.q = tq.value;`,
+		`else if (tk.tab === "doing") renderStage("doing");`, `else renderStage("done");`,
+	} {
+		if !strings.Contains(feedbackWidgetJS, want) {
+			t.Errorf("the widget lacks %s", want)
+		}
+	}
+	if strings.Contains(feedbackWidgetJS, "ประวัติการแก้ไข") {
+		t.Error("the widget still has the tab its users did not understand")
 	}
 }
 

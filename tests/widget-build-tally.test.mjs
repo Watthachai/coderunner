@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
-// The 📋 window's "ประวัติการแก้ไข" tab heads each build with how many of its tickets are of
+// The 📋 window's "แก้ไขแล้ว" tab heads each build with how many of its tickets are of
 // each kind (DV, 30 Nov 2026): "build #24 (bug 2 · feature 5 · style 1)". The widget is one
 // closed script, so the two functions are lifted out of it and run here as they are.
 const src = fs.readFileSync(new URL('../internal/buildstep/fitt-feedback.js', import.meta.url), 'utf8');

@@ -390,7 +390,7 @@ func TestTheMicSaysItNeedsHTTPS(t *testing.T) {
 // no "unknown sender" anywhere.
 func TestTheTicketWindowSaysWhoSentEachTicket(t *testing.T) {
 	for _, want := range []string{"function senderOf(f)", `f.sender_is_me === true`, `typeof f.sender_is_me === "boolean"`,
-		"ผู้ส่งที่ไม่มีบัญชีแล้ว", `" · โดย " + esc(who)`, `"<p class='tpins'>ส่งโดย " + esc(who)`, `" — " + esc(who)`,
+		"ผู้ส่งที่ไม่มีบัญชีแล้ว", `" · โดย " + esc(who)`, `"<p class='tpins'>ส่งโดย " + esc(who)`,
 		`"ticket ของแอปนี้"`, `thead.textContent = "📋 " + title`, "f.sender_is_me === false", "data-mine", "เฉพาะของฉัน"} {
 		if !strings.Contains(feedbackWidgetJS, want) {
 			t.Errorf("the widget lacks %q", want)

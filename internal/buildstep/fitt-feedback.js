@@ -501,6 +501,9 @@
     ".ttab.on{border-color:" + GREEN + ";color:#2f7a00;background:rgba(88,204,2,.08)}.ttab:disabled{opacity:.5;cursor:default}" +
     ".tn{display:inline-block;min-width:20px;padding:0 6px;border-radius:999px;background:#ededed;font-size:11px;margin-left:4px;text-align:center}" +
     ".tn:empty{display:none}.ttab.on .tn{background:" + GREEN + ";color:#fff}" +
+    ".tfind{flex:none;padding:10px 18px 0}.tfind[hidden]{display:none}" +
+    ".tq{width:100%;box-sizing:border-box;padding:9px 12px;border:2px solid #e5e5e5;border-radius:10px;font-size:13px;font-family:inherit;background:#fff;color:#3c3c3c}" +
+    ".tq:focus{outline:none;border-color:" + GREEN + "}.tfound{margin:0 0 8px;font-size:12px;color:#6f6f6f}" +
     ".tbody{flex:1;min-height:0;overflow:auto;padding:12px 18px}" +
     ".tfoot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px 16px;border-top:2px solid #f0f0f0}" +
     ".send.tgo{width:auto;padding:11px 18px}.tinfo{font-size:13px;color:#6f6f6f}" +
@@ -531,8 +534,9 @@
     ".tsum{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}" +
     ".tbatch{margin-bottom:16px}.tbatch h5{font-size:12px;font-weight:800;color:#a3a3a3;margin:0 0 4px}" +
     ".trow{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;border:none;" +
-    "background:none;border-bottom:1px solid #f0f0f0;padding:10px 4px;cursor:pointer;color:inherit}" +
+    "background:none;border-bottom:1px solid #e3e3e3;padding:12px 4px;cursor:pointer;color:inherit}" +
     ".ttitle{font-size:13px;line-height:1.45;min-width:0;overflow-wrap:anywhere}.ttitle small{display:block;color:#6f6f6f;font-size:11px;margin-top:2px}" +
+    ".ttitle small.thint{color:#3c3c3c;font-size:12px;margin-top:4px}" +
     ".tpill{font-size:11px;font-weight:800;padding:3px 9px;border-radius:999px;white-space:nowrap}" +
     ".tpill.wait{background:#efefef;color:#5f5f5f}.tpill.doing{background:#fff4e5;color:#b25e00}.tpill.check{background:#e8f6fe;color:#0b7fb5}" +
     ".tpill.done{background:rgba(88,204,2,.15);color:#2f7a00}.tpill.wont{background:#f3f3f3;color:#8a8a8a}.tpill.bad{background:#ffecec;color:#c92a2a}" +
@@ -542,16 +546,15 @@
     ".tunder:empty{display:none}.tunder{padding:6px 0 0 30px}" +
     ".timgs{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}" +
     ".timgs img{width:72px;height:54px;object-fit:cover;border-radius:6px;border:1px solid #e5e5e5;cursor:zoom-in;background:#f3f3f3}" +
-    ".tmore{text-align:center;margin:12px 0 0}.ttl li .tpill{margin-left:4px}" +
+    ".tmore{text-align:center;margin:12px 0 0}" +
     ".tdetail{padding:8px 4px 14px;font-size:13px;line-height:1.6;border-bottom:1px solid #f0f0f0}.tdetail p{margin:0 0 8px}" +
     ".treply{background:#f5f8f2;border-radius:8px;padding:8px 10px}" +
     ".ttl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:18px}" +
-    ".tver{display:grid;grid-template-columns:52px minmax(0,1fr);gap:12px}" +
+    ".tver{display:grid;grid-template-columns:52px minmax(0,1fr);gap:12px}.tver+.tver{border-top:2px solid #f0f0f0;padding-top:16px}" +
     ".tvtag{font-weight:800;font-size:15px;color:#fff;background:" + GREEN + ";border-radius:10px;height:32px;display:flex;align-items:center;" +
     "justify-content:center;box-shadow:0 3px 0 #61b800}.tvtag.old{background:#c4cbbc;box-shadow:0 3px 0 #a7ae9f}" +
     ".tver h4{margin:5px 0 8px;font-size:14px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.tver h4 small{font-weight:500;color:#6f6f6f;font-size:12px}" +
-    ".tver ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;font-size:13px;line-height:1.5}" +
-    "@media (max-width:520px){.tscrim{padding:8px}.tmodal{height:100%}.ttop,.tbody,.ttabs{padding-left:12px;padding-right:12px}}" +
+    "@media (max-width:520px){.tscrim{padding:8px}.tmodal{height:100%}.ttop,.tbody,.ttabs,.tfind{padding-left:12px;padding-right:12px}.ttabs{flex-wrap:wrap}.tver{grid-template-columns:40px minmax(0,1fr);gap:8px}.tvtag{font-size:13px}}" +
     "</style>" +
     "<button class='fab' title='Send feedback'>💬</button>" +
     "<div class='panel' hidden>" +
@@ -593,7 +596,9 @@
     "<div class='ttop'><div><h3>📋 ticket ของฉัน</h3><p class='tsrc'></p></div><button class='tclose' aria-label='ปิด'>✕</button></div>" +
     "<div class='ttabs' role='tablist'><button class='ttab on' role='tab' data-tab='new'>รอส่ง<span class='tn tn-new'></span></button>" +
     "<button class='ttab' role='tab' data-tab='sent'>ส่งแล้ว<span class='tn tn-sent'></span></button>" +
-    "<button class='ttab' role='tab' data-tab='history'>ประวัติการแก้ไข</button></div>" +
+    "<button class='ttab' role='tab' data-tab='doing'>อยู่ระหว่างดำเนินการ<span class='tn tn-doing'></span></button>" +
+    "<button class='ttab' role='tab' data-tab='done'>แก้ไขแล้ว<span class='tn tn-done'></span></button></div>" +
+    "<div class='tfind' hidden><input type='search' class='tq' maxlength='100' placeholder='ค้นหาข้อความ หน้า ผู้ส่ง หรือ build' aria-label='ค้นหาในรายการ'></div>" +
     "<div class='tbody'></div><div class='tfoot' hidden></div></div></div>" +
     "<div class='zoom' hidden title='คลิกเพื่อปิด'><img alt=''></div>";
 
@@ -738,7 +743,8 @@
   // company's own fittcore and sends the ones they pick out of the company to DV.
   // Every call goes through the app's route, which holds the user's fittcore token
   // on the server (DV's contract, part A rev1.2): this page never sees it. Status
-  // text and reasons are fittcore's own words, shown as they come.
+  // text and reasons are fittcore's own words, shown as they come; under each status a
+  // plain line of CRN's says what it means (THINT, DV 30 Nov 2026).
   var tfab = root.querySelector(".tfab");
   var tbadge = root.querySelector(".tbadge");
   var tscrim = root.querySelector(".tscrim");
@@ -749,12 +755,25 @@
   var ttabs = root.querySelectorAll(".ttab");
   var tmodal = root.querySelector(".tmodal");
   var thead = root.querySelector(".ttop h3");
+  var tfind = root.querySelector(".tfind");
+  var tq = root.querySelector(".tq");
   var TCAT = { bug: "🐞 bug", feature: "✨ feature", style: "🎨 style", error: "⚠️ error" };
   // Only the pill's colour comes from the status code; its words are status_label.
   var TPILL = { pending_send: "wait", withheld: "wont", sending: "doing", send_delayed: "doing", send_failed: "bad",
     received: "wait", in_progress: "doing", in_review: "check", fixed: "done", on_uat: "done", closed: "wont" };
+  // What each status means, in a plain line under fittcore's own status_label, which is
+  // shown as it comes: OKR's users could not tell what the labels meant (DV, 30 Nov 2026).
+  // It goes by the status code alone; a code it does not know gets no line.
+  var THINT = { withheld: "ผู้ดูแลของบริษัทตัดสินว่าไม่ส่งเรื่องนี้ต่อ", sending: "กำลังส่งให้ทีม DV",
+    send_delayed: "ส่งออกไปนานกว่า 1 ชั่วโมงแล้ว แต่ยังไม่ถึงทีม DV", send_failed: "ส่งให้ทีม DV ไม่สำเร็จ",
+    received: "ทีม DV ได้รับเรื่องแล้ว รอเริ่มแก้", in_progress: "ทีม DV กำลังแก้เรื่องนี้",
+    in_review: "แก้เสร็จแล้ว อยู่ระหว่างตรวจก่อนออกรุ่นใหม่", fixed: "แก้เสร็จแล้ว ออกรุ่นใหม่แล้ว รอขึ้นเครื่องทดสอบ (UAT)",
+    on_uat: "ขึ้นเครื่องทดสอบ (UAT) แล้ว ลองใช้ได้เลย", closed: "ทีม DV จะไม่แก้เรื่องนี้" };
+  // How long a challenge the fittcore approves by itself may take to bring its token.
+  var AUTO_WAIT_MS = 30000;
   var tk = { view: "", tab: "new", items: [], source: null, cursor: null, loading: false, error: "", flash: "",
-    sel: {}, open: {}, images: {}, confirm: null, busy: false, pending: null, note: "", name: "", polling: 0, mine: false };
+    sel: {}, open: {}, images: {}, confirm: null, busy: false, pending: null, note: "", name: "", polling: 0, mine: false,
+    q: "", again: false, autoSince: 0 };
 
   // ticketCall calls one op of the app's route; it answers { status, data } and
   // status 0 when the network failed.
@@ -789,46 +808,91 @@
   function show(view, note) {
     tk.view = view;
     tk.note = note || "";
-    if (view !== "pending") tk.pending = null;
+    if (view !== "pending" && view !== "connecting") tk.pending = null;
+    if (view !== "connecting") tk.autoSince = 0;
     renderTickets();
+  }
+
+  // enter: the route holds the user's token; the list comes next.
+  function enter(name) {
+    tk.name = name || "";
+    tk.view = "ready";
+    loadTickets(true);
+  }
+
+  // approving waits for a challenge's token. One the fittcore approves by itself shows
+  // only "กำลังเชื่อมต่อ fittcore…"; any other shows its code and approval link, as ever.
+  function approving(p) {
+    tk.pending = p;
+    if (p.auto && !tk.autoSince) tk.autoSince = Date.now();
+    show(p.auto ? "connecting" : "pending");
+    poll();
+  }
+
+  // answered handles the route's answer to a login, pressed or the widget's own.
+  function answered(r, note) {
+    tk.busy = false;
+    if (follow(r)) return;
+    if (r.status === 200 && r.data.ready) return enter(r.data.name);
+    if (r.status === 200 && r.data.pending) return approving(r.data.pending);
+    if (r.status === 200 && r.data.manual) return show("login", note);
+    // The company fittcore does not take this user as the company's (DV, 30 Nov 2026).
+    if (r.status === 403 && r.data.error === "access_denied") return show("denied");
+    show("login", said(r, "ขอรหัสจาก fittcore ไม่สำเร็จ ลองใหม่อีกครั้ง"));
+  }
+
+  // signIn is the widget's own ask for the token, without a press (DV, 30 Nov 2026): when
+  // 📋 opens without one, and once when the one it had is gone. Where the company
+  // fittcore approves by itself the list opens; elsewhere the route starts nothing and
+  // the window asks for the press, with note as the reason.
+  function signIn(note) {
+    tk.autoSince = Date.now();
+    show("connecting");
+    ticketCall("POST", "login", null, { project: PROJECT, quiet: true }).then(function (r) { answered(r, note); });
+  }
+
+  // lost: the route has no token for the user any more (the app restarted, the 8 hours
+  // are up) or fittcore refused it. The widget asks again by itself once; if the list
+  // still does not come, the window asks the user, saying why.
+  function lost(note) {
+    if (tk.again) return show("login", note);
+    tk.again = true;
+    signIn(note);
   }
 
   function refreshState() {
     ticketCall("GET", "state").then(function (r) {
       if (follow(r)) return;
       if (r.status !== 200) return show("login", said(r, "ติดต่อ fittcore ไม่สำเร็จ ลองใหม่อีกครั้ง"));
-      if (r.data.ready) { tk.name = r.data.name || ""; tk.view = "ready"; loadTickets(true); return; }
-      if (r.data.pending) { tk.pending = r.data.pending; show("pending"); poll(); return; }
-      show("login");
+      if (r.data.ready) return enter(r.data.name);
+      if (r.data.pending) return approving(r.data.pending);
+      signIn("");
     });
   }
 
   function startLogin() {
     tk.busy = true;
     renderTickets();
-    ticketCall("POST", "login", null, { project: PROJECT }).then(function (r) {
-      tk.busy = false;
-      if (follow(r)) return;
-      if (r.status === 200 && r.data.ready) { tk.name = r.data.name || ""; tk.view = "ready"; return loadTickets(true); }
-      if (r.status === 200 && r.data.pending) { tk.pending = r.data.pending; show("pending"); return poll(); }
-      show("login", said(r, "ขอรหัสจาก fittcore ไม่สำเร็จ ลองใหม่อีกครั้ง"));
-    });
+    ticketCall("POST", "login", null, { project: PROJECT }).then(function (r) { answered(r, ""); });
   }
 
-  // poll asks the route whether the user approved, at the pace fittcore set; the
-  // route keeps the poll secret and keeps to that pace too.
+  // poll asks the route whether the token came, at the pace fittcore set; the route
+  // keeps the poll secret and keeps to that pace too. A challenge the fittcore approves
+  // by itself that brings no token in AUTO_WAIT_MS is given up, and the window says so.
   function poll() {
     if (tk.polling) return;
     var wait = (tk.pending && tk.pending.interval) || 3000;
     tk.polling = setTimeout(function () {
       tk.polling = 0;
-      if (tk.view !== "pending") return;
+      if (tk.view !== "pending" && tk.view !== "connecting") return;
+      var auto = tk.view === "connecting";
+      if (auto && Date.now() - tk.autoSince > AUTO_WAIT_MS) return show("login", "เชื่อมต่อ fittcore ไม่สำเร็จ ลองอีกครั้ง");
       ticketCall("POST", "poll").then(function (r) {
         if (follow(r)) return;
-        if (r.status === 200 && r.data.ready) { tk.name = r.data.name || ""; tk.view = "ready"; return loadTickets(true); }
+        if (r.status === 200 && r.data.ready) return enter(r.data.name);
         if (r.status === 200 && r.data.pending) { tk.pending = r.data.pending; renderTickets(); return poll(); }
-        if (r.status === 200 && r.data.denied) return show("login", "ไม่ได้รับอนุมัติใน fittcore");
-        if (r.status === 200 && r.data.expired) return show("login", "รหัสหมดอายุแล้ว ขอรหัสใหม่อีกครั้ง");
+        if (r.status === 200 && r.data.denied) return auto ? show("denied") : show("login", "ไม่ได้รับอนุมัติใน fittcore");
+        if (r.status === 200 && r.data.expired) return show("login", auto ? "เชื่อมต่อ fittcore ไม่สำเร็จ ลองอีกครั้ง" : "รหัสหมดอายุแล้ว ขอรหัสใหม่อีกครั้ง");
         poll();
       });
     }, wait);
@@ -842,8 +906,9 @@
     ticketCall("GET", "list", { status: "all", cursor: reset ? "" : tk.cursor }).then(function (r) {
       tk.loading = false;
       if (follow(r)) return;
-      if (r.status === 401 || r.status === 403) return show("login", said(r, "สิทธิ์หมดอายุแล้ว ขอรหัสใหม่อีกครั้ง"));
+      if (r.status === 401 || r.status === 403) return lost(said(r, "สิทธิ์หมดอายุแล้ว ขอรหัสใหม่อีกครั้ง"));
       if (r.status !== 200 || !Array.isArray(r.data.tickets)) { tk.error = said(r, "โหลดรายการไม่สำเร็จ"); return renderTickets(); }
+      tk.again = false;
       var fresh = r.data.tickets.filter(function (f) { return f && typeof f.id === "string"; });
       tk.items = reset ? fresh : tk.items.concat(fresh);
       tk.source = r.data.source || null;
@@ -858,6 +923,15 @@
   function mode() { return (tk.source && tk.source.forward_mode) || "triage"; }
   function waiting() { return tk.items.filter(function (f) { return f.status === "pending_send"; }); }
   function others() { return tk.items.filter(function (f) { return f.status !== "pending_send"; }); }
+  // stage: "doing" for what DV is working on (อยู่ระหว่างดำเนินการ), "done" for what a build
+  // fixed (แก้ไขแล้ว), "" for the rest, which "ส่งแล้ว" lists with everything sent.
+  function stage(f) {
+    if (f.status === "received" || f.status === "in_progress" || f.status === "in_review") return "doing";
+    if (f.status === "fixed" || f.status === "on_uat") return "done";
+    return "";
+  }
+  function inStage(kind) { return tk.items.filter(function (f) { return stage(f) === kind; }); }
+  function hint(f) { return typeof f.status === "string" && Object.prototype.hasOwnProperty.call(THINT, f.status) ? THINT[f.status] : ""; }
   function picked() { return waiting().filter(function (f) { return tk.sel[f.id]; }).map(function (f) { return f.id; }); }
   function when(iso) {
     var d = new Date(iso);
@@ -886,6 +960,26 @@
   }
   // shared: the list holds someone else's tickets, so the window is the app's, not mine.
   function shared() { return tk.items.some(function (f) { return f.sender_is_me === false; }); }
+  // found: whether a ticket has every word of the search in its text, page, kind, status,
+  // sender, DV's reply or build ("#24", "build 24"); case does not matter. Only what is
+  // loaded is searched.
+  function found(f, q) {
+    var words = String(q || "").toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    var b = f.build_no == null ? "" : String(f.build_no);
+    var hay = [text(f), f.page, f.category, TCAT[f.category], f.status_label, hint(f), senderOf(f), f.customer_reason,
+      b ? "#" + b + " build " + b + " build #" + b : ""].map(function (v) { return typeof v === "string" ? v : ""; }).join("\n").toLowerCase();
+    return words.every(function (w) { return hay.indexOf(w) >= 0; });
+  }
+  function searched(list) { return list.filter(function (f) { return found(f, tk.q); }); }
+  // foundNote says how many the search found, and that it looks only at what is loaded.
+  function foundNote(n, of) {
+    if (!tk.q.trim()) return "";
+    return "<p class='tfound' role='status'>พบ " + n + " จาก " + of + " รายการ" + (tk.cursor ? " · ค้นเฉพาะที่โหลดแล้ว" : "") + "</p>";
+  }
+  function notFound() {
+    return "<div class='tempty'><b>ไม่พบ \u201c" + esc(tk.q.trim()) + "\u201d</b>ลองคำอื่น" + (tk.cursor ? " หรือกดโหลดเพิ่มแล้วค้นอีกครั้ง" : "") + "</div>";
+  }
   // A ticket's pictures, fetched when the user asks, through the route.
   function imagesHTML(f) {
     var got = tk.images[f.id];
@@ -926,6 +1020,9 @@
     });
     root.querySelector(".tn-new").textContent = ready ? String(n) : "";
     root.querySelector(".tn-sent").textContent = ready ? String(others().length) : "";
+    root.querySelector(".tn-doing").textContent = ready ? String(inStage("doing").length) : "";
+    root.querySelector(".tn-done").textContent = ready ? String(inStage("done").length) : "";
+    tfind.hidden = !ready || !!tk.error || !!tk.confirm;
     tsrc.innerHTML = ready
       ? "อนุมัติโดย <b>" + esc(tk.name || "บัญชี fittcore ของคุณ") + "</b> · <button class='tlink' data-act='reload'>โหลดใหม่</button> · <button class='tlink' data-act='logout'>เลิกใช้สิทธิ์นี้</button>"
       : "รายการจาก fittcore ของบริษัทคุณ";
@@ -936,6 +1033,16 @@
     }
     if (tk.view === "applogin") {
       tbody.innerHTML = "<div class='tempty'><b>ล็อกอินแอปก่อน</b>ล็อกอินแอปนี้ด้วยบัญชี fittcore ของบริษัท แล้วเปิด 📋 อีกครั้ง</div>";
+      return;
+    }
+    if (tk.view === "connecting") {
+      tbody.innerHTML = "<div class='tempty' role='status'>กำลังเชื่อมต่อ fittcore…</div>";
+      return;
+    }
+    if (tk.view === "denied") {
+      tbody.innerHTML = "<div class='tlogin'><b>ล็อกอิน fittcore ด้วยบัญชีของบริษัทก่อน</b>" +
+        "<p>fittcore ของบริษัทยังไม่รู้จักบัญชีที่คุณใช้แอปนี้อยู่ ล็อกอิน fittcore ด้วยบัญชีของบริษัท แล้วกดลองอีกครั้ง</p>" +
+        "<button class='send tgo' data-act='login'" + (tk.busy ? " disabled" : "") + ">" + (tk.busy ? "กำลังเชื่อมต่อ…" : "ลองอีกครั้ง") + "</button></div>";
       return;
     }
     if (tk.view === "login") {
@@ -960,7 +1067,8 @@
     }
     if (tk.tab === "new") renderWaiting();
     else if (tk.tab === "sent") renderOthers();
-    else renderBuilds();
+    else if (tk.tab === "doing") renderStage("doing");
+    else renderStage("done");
   }
 
   function more() {
@@ -970,19 +1078,22 @@
 
   function renderWaiting() {
     if (tk.confirm) return renderConfirm();
-    var list = waiting();
+    var all = waiting();
+    var list = searched(all);
     var h = tk.flash ? "<p class='tflash' role='status'>" + esc(tk.flash) + "</p>" : "";
     if (mode() === "auto") h += "<p class='tpins'>แอปนี้ส่ง feedback ให้ DV อัตโนมัติ ไม่ต้องกดส่ง</p>";
     if (mode() === "off") h += "<p class='tpins'>บริษัทปิดการส่ง feedback ต่อไว้</p>";
+    h += foundNote(list.length, all.length);
     if (!list.length) {
       tbody.innerHTML = h + (tk.loading && !tk.items.length ? "<div class='tempty'>กำลังโหลด…</div>"
-        : "<div class='tempty'><b>ไม่มี ticket ที่รอส่ง</b>กด 💬 เพื่อเขียน ticket ใหม่</div>") + more();
+        : all.length ? notFound() : "<div class='tempty'><b>ไม่มี ticket ที่รอส่ง</b>กด 💬 เพื่อเขียน ticket ใหม่</div>") + more();
       return;
     }
     var canSend = mode() === "triage";
-    var all = list.every(function (f) { return tk.sel[f.id]; });
+    // "เลือกทั้งหมด" is every ticket the search shows.
+    var every = list.every(function (f) { return tk.sel[f.id]; });
     if (canSend) {
-      h += "<div class='tlisthead'><label class='tselall'><input type='checkbox' data-all" + (all ? " checked" : "") +
+      h += "<div class='tlisthead'><label class='tselall'><input type='checkbox' data-all" + (every ? " checked" : "") +
         "> เลือกทั้งหมด</label><span>เขียนไว้แล้ว ยังไม่ได้ส่งไปฐานกลาง</span></div>";
     }
     h += "<ul class='tlist'>";
@@ -997,7 +1108,7 @@
     if (!canSend) return;
     var n = picked().length;
     tfoot.hidden = false;
-    tfoot.innerHTML = "<span class='tinfo'>เลือก " + n + " จาก " + list.length + " รายการ</span>" +
+    tfoot.innerHTML = "<span class='tinfo'>เลือก " + n + " จาก " + all.length + " รายการ</span>" +
       "<button class='send tgo' data-act='ask'" + (n ? "" : " disabled") + ">ส่งไปฐานกลาง" + (n ? " (" + n + ")" : "") + "</button>";
   }
 
@@ -1031,7 +1142,12 @@
     ticketCall("POST", "submit", null, { ticket_ids: c.ids, key: c.key }).then(function (r) {
       tk.busy = false;
       if (follow(r)) return;
-      if (r.status === 401 || r.status === 403) { tk.confirm = null; return show("login", said(r, "สิทธิ์หมดอายุแล้ว ขอรหัสใหม่แล้วส่งอีกครั้ง")); }
+      if (r.status === 401 || r.status === 403) {
+        // The same press once the token is back: the route never took it.
+        c.error = "เชื่อมต่อ fittcore ใหม่แล้ว กดส่งอีกครั้ง";
+        if (tk.again) tk.confirm = null;
+        return lost(said(r, "สิทธิ์หมดอายุแล้ว ขอรหัสใหม่แล้วส่งอีกครั้ง"));
+      }
       if (r.status !== 200 || !Array.isArray(r.data.results)) {
         // A network failure or a busy fittcore: the same press, so the same key.
         c.error = said(r, r.status === 0 ? "ส่งไม่สำเร็จ เครือข่ายขัดข้อง" : "ส่งไม่สำเร็จ");
@@ -1053,34 +1169,44 @@
     });
   }
 
+  // row is one sent ticket: its words, kind, page, when it was sent and by whom, its
+  // status as fittcore words it with a plain line under it, and, opened, the rest of it.
+  // A line parts it from the next (DV, 30 Nov 2026: the list read as one block).
+  function row(f) {
+    var open = !!tk.open[f.id];
+    var who = senderOf(f);
+    var why = hint(f);
+    var h = "<button class='trow' data-open='" + escq(f.id) + "' aria-expanded='" + open + "'><span class='ttitle'>" + esc(text(f)) +
+      "<small>" + (TCAT[f.category] || esc(f.category || "")) + (f.page ? " · " + esc(f.page) : "") +
+      (f.sent_at ? " · ส่งเมื่อ " + esc(when(f.sent_at)) : "") + (who ? " · โดย " + esc(who) : "") + "</small>" +
+      (why ? "<small class='thint'>" + esc(why) + "</small>" : "") + "</span>" + pill(f) + "</button>";
+    if (open) {
+      h += "<div class='tdetail'><p>" + esc(text(f)) + "</p>" +
+        (f.status === "closed" && f.customer_reason ? "<p class='treply'><b>จาก DV</b> " + esc(f.customer_reason) + "</p>" : "") +
+        "<p class='tpins'>เขียนเมื่อ " + esc(when(f.created_at)) + "</p>" +
+        (who ? "<p class='tpins'>ส่งโดย " + esc(who) + "</p>" : "") + imagesHTML(f) + "</div>";
+    }
+    return h;
+  }
+
   function renderOthers() {
     var all = others();
     // With other people's tickets in the list, "เฉพาะของฉัน" keeps only the user's own.
     var canFilter = shared();
-    var list = canFilter && tk.mine ? all.filter(function (f) { return f.sender_is_me === true; }) : all;
+    var mine = canFilter && tk.mine ? all.filter(function (f) { return f.sender_is_me === true; }) : all;
+    var list = searched(mine);
     var h = tk.flash ? "<p class='tflash' role='status'>" + esc(tk.flash) + "</p>" : "";
     if (canFilter) {
       h += "<div class='tlisthead'><label class='tselall'><input type='checkbox' data-mine" + (tk.mine ? " checked" : "") +
         "> เฉพาะของฉัน</label><span>" + list.length + " จาก " + all.length + " รายการ</span></div>";
-    }
+    } else h += foundNote(list.length, all.length);
     if (!list.length) {
-      tbody.innerHTML = h + (all.length ? "<div class='tempty'><b>คุณยังไม่ได้ส่ง ticket</b>ticket ที่คุณส่งไปฐานกลางแล้วจะขึ้นที่นี่ พร้อมสถานะ</div>"
-        : "<div class='tempty'><b>ยังไม่มี ticket ที่ส่งไป</b>ticket ที่ส่งไปฐานกลางแล้วจะขึ้นที่นี่ พร้อมสถานะ</div>") + more();
+      tbody.innerHTML = h + (!all.length ? "<div class='tempty'><b>ยังไม่มี ticket ที่ส่งไป</b>ticket ที่ส่งไปฐานกลางแล้วจะขึ้นที่นี่ พร้อมสถานะ</div>"
+        : !mine.length ? "<div class='tempty'><b>คุณยังไม่ได้ส่ง ticket</b>ticket ที่คุณส่งไปฐานกลางแล้วจะขึ้นที่นี่ พร้อมสถานะ</div>"
+        : notFound()) + more();
       return;
     }
-    list.forEach(function (f) {
-      var open = !!tk.open[f.id];
-      var who = senderOf(f);
-      h += "<button class='trow' data-open='" + escq(f.id) + "' aria-expanded='" + open + "'><span class='ttitle'>" + esc(text(f)) +
-        "<small>" + (TCAT[f.category] || esc(f.category || "")) + (f.page ? " · " + esc(f.page) : "") +
-        (f.sent_at ? " · ส่งเมื่อ " + esc(when(f.sent_at)) : "") + (who ? " · โดย " + esc(who) : "") + "</small></span>" + pill(f) + "</button>";
-      if (open) {
-        h += "<div class='tdetail'><p>" + esc(text(f)) + "</p>" +
-          (f.status === "closed" && f.customer_reason ? "<p class='treply'><b>จาก DV</b> " + esc(f.customer_reason) + "</p>" : "") +
-          "<p class='tpins'>เขียนเมื่อ " + esc(when(f.created_at)) + "</p>" +
-          (who ? "<p class='tpins'>ส่งโดย " + esc(who) + "</p>" : "") + imagesHTML(f) + "</div>";
-      }
-    });
+    list.forEach(function (f) { h += row(f); });
     tbody.innerHTML = h + more();
   }
 
@@ -1100,31 +1226,48 @@
     return parts.length ? " (" + parts.join(" · ") + ")" : "";
   }
 
-  function renderBuilds() {
-    var builds = {};
+  // renderStage lists what DV is working on ("doing", อยู่ระหว่างดำเนินการ) or what a build
+  // fixed ("done", แก้ไขแล้ว), the latter by build, newest first, each build headed by its
+  // count of each kind (DV, 30 Nov 2026: these two tabs replace the build history tab).
+  function renderStage(kind) {
+    var all = inStage(kind);
+    var list = searched(all);
+    var h = foundNote(list.length, all.length);
+    if (!list.length) {
+      tbody.innerHTML = h + (all.length ? notFound() : kind === "doing"
+        ? "<div class='tempty'><b>ไม่มีเรื่องที่อยู่ระหว่างดำเนินการ</b>เรื่องที่ทีม DV รับไปแล้วจะขึ้นที่นี่ พร้อมสถานะ</div>"
+        : "<div class='tempty'><b>ยังไม่มีเรื่องที่แก้ไขแล้ว</b>เรื่องที่แก้เสร็จจะขึ้นที่นี่ แยกตามรอบ build</div>") + more();
+      return;
+    }
+    if (kind === "doing") {
+      list.forEach(function (f) { h += row(f); });
+      tbody.innerHTML = h + more();
+      return;
+    }
+    var builds = Object.create(null);
     var order = [];
-    tk.items.forEach(function (f) {
-      if (f.build_no == null) return;
+    var loose = [];
+    list.forEach(function (f) {
+      if (f.build_no == null) { loose.push(f); return; }
       var n = String(f.build_no);
       if (!builds[n]) { builds[n] = []; order.push(n); }
       builds[n].push(f);
     });
     order.sort(function (a, b) { return (Number(b) || 0) - (Number(a) || 0); });
-    if (!order.length) {
-      tbody.innerHTML = "<div class='tempty'><b>ยังไม่มีประวัติการแก้ไข</b>ticket ที่แก้แล้วจะขึ้นที่นี่ แยกตามรอบ build</div>" + more();
-      return;
-    }
-    var h = "<ol class='ttl'>";
+    h += "<ol class='ttl'>";
     order.forEach(function (n, i) {
-      h += "<li class='tver'><span class='tvtag" + (i ? " old" : "") + "'>#" + esc(n) + "</span><div><h4>build #" + esc(n) + tally(builds[n]) + "</h4><ul>";
-      builds[n].forEach(function (f) {
-        var who = senderOf(f);
-        h += "<li>" + esc(text(f)) + " " + pill(f) + (who ? " — " + esc(who) : "") + "</li>";
-      });
-      h += "</ul></div></li>";
+      h += "<li class='tver'><span class='tvtag" + (i ? " old" : "") + "'>#" + esc(n) + "</span><div><h4>build #" + esc(n) + tally(builds[n]) + "</h4>";
+      builds[n].forEach(function (f) { h += row(f); });
+      h += "</div></li>";
     });
+    if (loose.length) {
+      h += "<li class='tver'><span class='tvtag old'>–</span><div><h4>ไม่ระบุ build" + tally(loose) + "</h4>";
+      loose.forEach(function (f) { h += row(f); });
+      h += "</div></li>";
+    }
     tbody.innerHTML = h + "</ol>" + more();
   }
+
 
   // showTicketButton puts 📋 left of 💬 (🐞 moves one further left), or takes it away.
   function showTicketButton(on) {
@@ -1153,7 +1296,7 @@
       tscrim.hidden = false;
       tk.flash = "";
       if (tk.view === "ready") loadTickets(true);
-      else if (tk.view === "pending") renderTickets();
+      else if (tk.view === "pending" || tk.view === "connecting") renderTickets();
       else { tk.view = ""; renderTickets(); refreshState(); }
       tclose.focus();
     });
@@ -1170,6 +1313,19 @@
         renderTickets();
       });
     });
+    // The search box stays put while the list under it is drawn again, so typing keeps
+    // its place; Escape empties it before it closes the window.
+    tq.addEventListener("input", function () {
+      tk.q = tq.value;
+      renderTickets();
+    });
+    tq.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || !tq.value) return;
+      e.stopPropagation();
+      tq.value = "";
+      tk.q = "";
+      renderTickets();
+    });
     tsrc.addEventListener("click", function (e) {
       var b = e.target.closest("button");
       if (!b) return;
@@ -1185,7 +1341,7 @@
     tbody.addEventListener("change", function (e) {
       var el = e.target;
       if (el.hasAttribute("data-mine")) tk.mine = el.checked;
-      else if (el.hasAttribute("data-all")) waiting().forEach(function (f) { tk.sel[f.id] = el.checked; });
+      else if (el.hasAttribute("data-all")) searched(waiting()).forEach(function (f) { tk.sel[f.id] = el.checked; });
       else if (el.getAttribute("data-pick")) tk.sel[el.getAttribute("data-pick")] = el.checked;
       else return;
       renderTickets();
