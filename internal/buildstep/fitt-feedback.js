@@ -1084,6 +1084,22 @@
     tbody.innerHTML = h + more();
   }
 
+  // How many of a build's tickets are of each kind, for its header (DV, 30 Nov 2026):
+  // " (bug 2 · feature 5 · style 1)". A kind with none is left out; a build with none, no
+  // brackets. Any other kind (🐞's "error") follows the three under its own word, escaped.
+  function tally(list) {
+    var n = Object.create(null), seen = ["bug", "feature", "style"];
+    list.forEach(function (f) {
+      var c = typeof f.category === "string" ? f.category : "";
+      if (!c) return;
+      if (!n[c]) { n[c] = 0; if (seen.indexOf(c) < 0) seen.push(c); }
+      n[c]++;
+    });
+    var parts = [];
+    seen.forEach(function (c) { if (n[c]) parts.push(esc(c) + " " + n[c]); });
+    return parts.length ? " (" + parts.join(" · ") + ")" : "";
+  }
+
   function renderBuilds() {
     var builds = {};
     var order = [];
@@ -1100,7 +1116,7 @@
     }
     var h = "<ol class='ttl'>";
     order.forEach(function (n, i) {
-      h += "<li class='tver'><span class='tvtag" + (i ? " old" : "") + "'>#" + esc(n) + "</span><div><h4>build #" + esc(n) + "</h4><ul>";
+      h += "<li class='tver'><span class='tvtag" + (i ? " old" : "") + "'>#" + esc(n) + "</span><div><h4>build #" + esc(n) + tally(builds[n]) + "</h4><ul>";
       builds[n].forEach(function (f) {
         var who = senderOf(f);
         h += "<li>" + esc(text(f)) + " " + pill(f) + (who ? " — " + esc(who) : "") + "</li>";
