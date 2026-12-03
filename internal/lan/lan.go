@@ -18,11 +18,11 @@ import (
 )
 
 // WaitLimit is how long a call waits for the local network to open before it gives up,
-// and WaitEvery how often it looks. The network has stayed shut for 45 minutes (27 Nov)
-// and opened by itself within seconds (most runs); half an hour keeps a build that has
-// done its work from failing for it, and the warm-up at start looks as long.
+// and WaitEvery how often it looks. The network has opened by itself within seconds (most
+// runs), and stayed shut for 42 minutes (3 Dec, 20:45 to 21:27, with the setting on) and
+// at least 45 (27 Nov); an hour covers both.
 const (
-	WaitLimit = 30 * time.Minute
+	WaitLimit = 60 * time.Minute
 	WaitEvery = 15 * time.Second
 )
 
