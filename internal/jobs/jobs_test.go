@@ -671,3 +671,77 @@ func TestEditPromptAsksForTheRuntimeFileAndANarrowEdit(t *testing.T) {
 		t.Errorf("the change must end the prompt:\n%s", p)
 	}
 }
+
+// shutDials fails the first n connections the way macOS fails crn-server's while it keeps
+// the local network shut to it (3 Dec 2026: build 12's "failed" callback was lost to it).
+func shutDials(n int32) *http.Client {
+	var dials atomic.Int32
+	return &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, a string) (net.Conn, error) {
+		if dials.Add(1) <= n {
+			return nil, &net.OpError{Op: "dial", Net: network, Err: os.NewSyscallError("connect", syscall.EHOSTUNREACH)}
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, a)
+	}}}
+}
+
+// No route to the host means nothing reached FTC DV: the callback waits for the local
+// network to open and then goes as agreed, its first send the first that left the machine.
+func TestFTCCallbackWaitsForTheLocalNetworkAndThenSends(t *testing.T) {
+	var waited []string
+	var want string
+	sends := sendTo(t, &callbackRecorder{codes: []int{200}}, func(m *manager) {
+		want = strings.TrimPrefix(m.ftcdvCallbackURL, "http://")
+		m.ftcdvClient = shutDials(1)
+		m.lanWait = func(_ context.Context, addr string) error {
+			waited = append(waited, addr)
+			return nil
+		}
+	})
+	if len(sends) != 1 {
+		t.Fatalf("%d sends, want 1", len(sends))
+	}
+	if len(waited) != 1 || waited[0] != want {
+		t.Errorf("waited for %v, want once for %s", waited, want)
+	}
+}
+
+// After the wait the agreed schedule still holds: three sends at most.
+func TestFTCCallbackAfterTheWaitStillSendsAtMostThreeTimes(t *testing.T) {
+	sends := sendTo(t, &callbackRecorder{codes: []int{503}}, func(m *manager) {
+		m.ftcdvClient = shutDials(1)
+		m.lanWait = func(context.Context, string) error { return nil }
+	})
+	if len(sends) != 3 {
+		t.Errorf("%d sends, want 3", len(sends))
+	}
+}
+
+func TestFTCCallbackIsNotSentWhenTheLocalNetworkStaysShut(t *testing.T) {
+	var logs strings.Builder
+	var mu sync.Mutex
+	waits := 0
+	sends := sendTo(t, &callbackRecorder{codes: []int{200}}, func(m *manager) {
+		m.ftcdvClient = shutDials(100)
+		m.logger = slog.New(slog.NewTextHandler(lockedWriter{&mu, &logs}, nil))
+		m.lanWait = func(context.Context, string) error { waits++; return errors.New("stayed shut") }
+	})
+	if len(sends) != 0 || waits != 1 {
+		t.Errorf("%d sends after %d waits, want none after one", len(sends), waits)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !strings.Contains(logs.String(), "local network") || !strings.Contains(logs.String(), "stayed shut") {
+		t.Errorf("log does not say why: %s", logs.String())
+	}
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (l lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}

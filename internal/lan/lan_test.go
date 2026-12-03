@@ -3,9 +3,14 @@ package lan
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
 	"log/slog"
 	"net"
+	"net/url"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -101,5 +106,69 @@ func TestWarmKeepsTryingUntilTheNetworkOpens(t *testing.T) {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("log lacks %q: %s", want, logs.String())
 		}
+	}
+}
+
+// What macOS gives crn-server while it keeps the local network shut to it (3 Dec 2026:
+// "tcp drop outgoing … reason: NECP"): the connection never leaves the machine.
+func TestShutIsNoRouteToTheHost(t *testing.T) {
+	shut := &url.Error{Op: "Get", URL: "http://172.168.1.234/api", Err: &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.EHOSTUNREACH)}}
+	if !Shut(shut) {
+		t.Errorf("no route to host is not read as shut: %v", shut)
+	}
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+	if Shut(refused) || Shut(nil) || Shut(errors.New("no route to host")) {
+		t.Error("an answer from the host, or no error, is read as shut")
+	}
+}
+
+func TestWaitOpenReturnsOnceTheHostAnswers(t *testing.T) {
+	addr := closedAddr(t)
+	go func() {
+		time.Sleep(60 * time.Millisecond)
+		l, err := net.Listen("tcp", addr)
+		if err != nil {
+			return
+		}
+		t.Cleanup(func() { l.Close() })
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	var logs bytes.Buffer
+	if err := WaitOpen(context.Background(), slog.New(slog.NewTextHandler(&logs, nil)), addr, 5*time.Second, 20*time.Millisecond); err != nil {
+		t.Fatalf("%v: %s", err, logs.String())
+	}
+	for _, want := range []string{"waiting for it to open", "local network open", addr} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("log lacks %q: %s", want, logs.String())
+		}
+	}
+}
+
+func TestWaitOpenGivesUpAfterItsLimit(t *testing.T) {
+	var logs bytes.Buffer
+	start := time.Now()
+	err := WaitOpen(context.Background(), slog.New(slog.NewTextHandler(&logs, nil)), closedAddr(t), 80*time.Millisecond, 20*time.Millisecond)
+	if err == nil {
+		t.Fatal("open")
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("gave up after %s", took)
+	}
+	if !strings.Contains(logs.String(), "Local Network") {
+		t.Errorf("does not say how to open it: %s", logs.String())
+	}
+}
+
+func TestWaitOpenStopsWithItsContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := WaitOpen(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), closedAddr(t), time.Minute, 10*time.Millisecond); err == nil {
+		t.Fatal("open")
 	}
 }

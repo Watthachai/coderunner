@@ -62,6 +62,7 @@ import (
 	"github.com/Watthachai/fitt-coderunner/internal/buildstep"
 	"github.com/Watthachai/fitt-coderunner/internal/domain"
 	"github.com/Watthachai/fitt-coderunner/internal/github"
+	"github.com/Watthachai/fitt-coderunner/internal/lan"
 )
 
 // subscriberBuffer bounds each live WebSocket subscriber's channel. A slow
@@ -114,6 +115,9 @@ type manager struct {
 	// cbRetry is how a callback is retried; zero is the schedule agreed with
 	// FTC DV (agreedCallbackRetry). Tests shorten it.
 	cbRetry callbackRetry
+	// lanWait waits for the local network to open to addr (host:port) when a
+	// callback got no route to it; nil is lan.WaitOpen for lan.WaitLimit.
+	lanWait func(ctx context.Context, addr string) error
 	// cbLanes holds one lane per job with a callback in flight (callbackLane),
 	// guarded by cbMu.
 	cbMu    sync.Mutex
@@ -2195,11 +2199,26 @@ func (m *manager) deliverCallback(log *slog.Logger, body []byte) int {
 	correlation := uuid.NewString()
 	log = log.With("correlation_id", correlation)
 	start := time.Now()
+	waited := false
 	for n := 1; ; n++ {
 		code, retryAfter, err := m.postCallback(client, body, correlation, r.attempt)
 		if err == nil && code < 300 {
 			log.Info("ftc callback sent", "code", code, "attempt", n)
 			return code
+		}
+		// No route to the host: the send never left this machine, which is how macOS
+		// fails crn-server while it keeps the local network shut to it (3 Dec 2026, build
+		// 12's "failed" was lost to it). Wait once for the network, then go as agreed,
+		// counting from the first send that leaves.
+		if err != nil && lan.Shut(err) && !waited {
+			waited = true
+			log.Warn("ftc callback not sent: no route to FTC DV; waiting for the local network to open", "err", err, "attempt", n)
+			if werr := m.waitLAN(log); werr != nil {
+				log.Warn("ftc callback failed; not sent, the local network stayed shut", "err", werr)
+				return 0
+			}
+			start, n = time.Now(), 0
+			continue
 		}
 		if (err != nil && !retryableSend(err)) || (err == nil && !retryableCode(code)) {
 			log.Warn("ftc callback failed; not retried", "code", code, "err", err, "attempt", n)
@@ -2220,6 +2239,18 @@ func (m *manager) deliverCallback(log *slog.Logger, body []byte) int {
 		log.Warn("ftc callback failed; sending again", "code", code, "err", err, "attempt", n, "wait", wait)
 		time.Sleep(wait)
 	}
+}
+
+// waitLAN waits for the local network to open to the callback's host.
+func (m *manager) waitLAN(log *slog.Logger) error {
+	hosts := lan.Hosts(m.ftcdvCallbackURL)
+	if len(hosts) == 0 {
+		return errors.New("the callback address names no host")
+	}
+	if m.lanWait != nil {
+		return m.lanWait(context.Background(), hosts[0])
+	}
+	return lan.WaitOpen(context.Background(), log, hosts[0], lan.WaitLimit, lan.WaitEvery)
 }
 
 // postCallback makes one send. retryAfter is the answer's Retry-After, 0 if none.
@@ -2246,7 +2277,8 @@ func (m *manager) postCallback(client *http.Client, body []byte, correlation str
 
 // retryableSend reports whether a send that got no answer may go again: a
 // timeout, or the connection reset or refused. A certificate that does not
-// verify, no route to the host, a name that does not resolve are not retried.
+// verify, or a name that does not resolve, is not retried. No route to the host
+// is not a send at all: deliverCallback waits for the local network instead.
 func retryableSend(err error) bool {
 	var cert *tls.CertificateVerificationError
 	if errors.As(err, &cert) {

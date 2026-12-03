@@ -8,11 +8,57 @@ package lan
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/url"
+	"syscall"
 	"time"
 )
+
+// WaitLimit is how long a call waits for the local network to open before it gives up,
+// and WaitEvery how often it looks. The network has stayed shut for 45 minutes (27 Nov)
+// and opened by itself within seconds (most runs); half an hour keeps a build that has
+// done its work from failing for it, and the warm-up at start looks as long.
+const (
+	WaitLimit = 30 * time.Minute
+	WaitEvery = 15 * time.Second
+)
+
+// Shut reports whether err is a connection that never left this machine: no route to the
+// host. That is what macOS gives crn-server while it keeps the local network shut to it
+// (3 Dec 2026, the system log: "tcp drop outgoing … process: crn-server … reason: NECP"),
+// and also what a host that does not answer on the local network gives. Either way nothing
+// reached the host, so the call may be made again once the network opens.
+func Shut(err error) bool {
+	return errors.Is(err, syscall.EHOSTUNREACH)
+}
+
+// WaitOpen connects to addr every every until it answers, limit passes or ctx ends; nil
+// means it answered. The connection is closed at once and nothing is sent.
+func WaitOpen(ctx context.Context, logger *slog.Logger, addr string, limit, every time.Duration) error {
+	logger.Warn("local network shut to crn-server; waiting for it to open", "host", addr, "up_to", limit.String())
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	d := net.Dialer{Timeout: 3 * time.Second}
+	start := time.Now()
+	for {
+		c, err := d.DialContext(ctx, "tcp", addr)
+		if err == nil {
+			c.Close()
+			logger.Info("local network open", "host", addr, "after", time.Since(start).Round(time.Second).String())
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			logger.Warn("local network stayed shut to crn-server: if macOS refuses it, allow crn-server in System Settings › Privacy & Security › Local Network",
+				"host", addr, "after", time.Since(start).Round(time.Second).String(), "err", err.Error())
+			return fmt.Errorf("the local network stayed shut to crn-server for %s: %w", time.Since(start).Round(time.Second), err)
+		case <-time.After(every):
+		}
+	}
+}
 
 // Hosts is host:port of each http(s) address; empty or unreadable ones are left out.
 func Hosts(urls ...string) []string {

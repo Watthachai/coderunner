@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Watthachai/fitt-coderunner/internal/lan"
 )
 
 // RegistryTags is every tag of every image of one GitLab project: image path, tag, digest.
@@ -43,12 +46,34 @@ func ParseImageRef(appTag string) (ImageRef, error) {
 
 var gitlabClient = &http.Client{Timeout: 20 * time.Second}
 
+// gitlabLANWait waits for the local network to open to addr (host:port).
+var gitlabLANWait = func(ctx context.Context, addr string) error {
+	return lan.WaitOpen(ctx, slog.Default(), addr, lan.WaitLimit, lan.WaitEvery)
+}
+
+// gitlabDo sends a request that changes nothing. When macOS keeps the local network shut
+// to crn-server, the connection never leaves the machine, so it waits for the network to
+// open and sends it again, once: on 3 Dec 2026 an edit build that had done its work failed
+// here in the second it was shut ("no route to host").
+func gitlabDo(req *http.Request) (*http.Response, error) {
+	res, err := gitlabClient.Do(req)
+	if err == nil || !lan.Shut(err) {
+		return res, err
+	}
+	ctx := req.Context()
+	recordOutput(ctx, "the local network", []byte("crn-server cannot reach GitLab ("+req.URL.Host+"): no route to host. macOS may keep the local network shut to it; waiting up to "+lan.WaitLimit.String()+" for it to open.\n"))
+	if werr := gitlabLANWait(ctx, req.URL.Host); werr != nil {
+		return nil, fmt.Errorf("%w (%v)", err, werr)
+	}
+	return gitlabClient.Do(req.Clone(ctx))
+}
+
 func gitlabGet(ctx context.Context, address string, into any) (http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
 	}
-	res, err := gitlabClient.Do(req)
+	res, err := gitlabDo(req)
 	if err != nil {
 		return nil, fmt.Errorf("ask GitLab: %w", err)
 	}
@@ -211,7 +236,7 @@ func RegistryLoginCanPush(ctx context.Context, ref ImageRef, login string) (bool
 	}
 	user, password, _ := strings.Cut(login, ":")
 	req.SetBasicAuth(user, password)
-	res, err := gitlabClient.Do(req)
+	res, err := gitlabDo(req)
 	if err != nil {
 		return false, errors.New("ask GitLab about the login: no answer")
 	}
