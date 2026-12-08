@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -107,6 +108,14 @@ func run() error {
 	if len(cfg.InternalTokenHashes) == 0 {
 		logger.Warn("CRN_INTERNAL_TOKEN_SHA256 names no token: /internal/* takes requests without one")
 	}
+	if len(cfg.StatsTokenHashes) > 0 {
+		names := make([]string, 0, len(cfg.StatsTokenHashes))
+		for n := range cfg.StatsTokenHashes {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		logger.Info("stats-only tokens read GET /internal/stats/today and nothing else", "names", names)
+	}
 	if len(cfg.InternalOpenIPs) > 0 {
 		logger.Info("/internal/* takes requests without a token from these addresses", "ips", cfg.InternalOpenIPs)
 	}
@@ -195,7 +204,8 @@ func run() error {
 	// --- HTTP / WebSocket server (chi router) ---
 	// api.NewServer registers all routes and returns an http.Handler. The git
 	// remote is echoed back to FBD in the ingest response.
-	handler := api.NewServer(logger, st, jobManager, cfg.GitRemote, cfg.GithubOwner, cfg.ProjectsDir, cfg.TerminalShell, cfg.TerminalEnabled, cfg.ClaudeBinPath, claudeDefaults, cfg.InternalTokenHashes, cfg.InternalOpenIPs, authMonitor.Status)
+	handler := api.NewServer(logger, st, jobManager, cfg.GitRemote, cfg.GithubOwner, cfg.ProjectsDir, cfg.TerminalShell, cfg.TerminalEnabled, cfg.ClaudeBinPath, claudeDefaults, cfg.InternalTokenHashes, cfg.InternalOpenIPs, authMonitor.Status,
+		api.WithStatsTokens(cfg.StatsTokenHashes))
 
 	// /feedback-ai is the 💬 assistant's AI, which apps' routes call server to server
 	// with their own key (internal/aiassist); everything else is the API.

@@ -100,6 +100,11 @@ type server struct {
 	// internalOpenIPs may call /internal/* without a token, judged by the address
 	// peerAddr saw the connection come from.
 	internalOpenIPs map[netip.Addr]bool
+	// statsTokens are bearer tokens that read GET /internal/stats/today and
+	// nothing else, name -> SHA-256 hex (WithStatsTokens).
+	statsTokens map[string]string
+	// now is the clock today's stats are read by; nil is time.Now.
+	now func() time.Time
 }
 
 // defaultOrgID is the org an ingest call is attributed to when the body carries
@@ -113,7 +118,7 @@ var defaultOrgID = uuid.MustParse("00000000-0000-0000-0000-0000000000fb")
 // + issues endpoints). projectsDir is the per-project working-dir root used by
 // the interactive terminal WS, and terminalShell is the optional shell override
 // for that terminal.
-func NewServer(logger *slog.Logger, store domain.Store, jm domain.JobManager, gitRemote, githubOwner, projectsDir, terminalShell string, terminalEnabled bool, claudeBin string, claudeDefaults buildsettings.Defaults, internalTokens map[string]string, internalOpenIPs []netip.Addr, claudeAuth func() domain.ClaudeAuthStatus) http.Handler {
+func NewServer(logger *slog.Logger, store domain.Store, jm domain.JobManager, gitRemote, githubOwner, projectsDir, terminalShell string, terminalEnabled bool, claudeBin string, claudeDefaults buildsettings.Defaults, internalTokens map[string]string, internalOpenIPs []netip.Addr, claudeAuth func() domain.ClaudeAuthStatus, opts ...Option) http.Handler {
 	s := &server{
 		logger:         logger,
 		store:          store,
@@ -130,6 +135,9 @@ func NewServer(logger *slog.Logger, store domain.Store, jm domain.JobManager, gi
 	s.internalOpenIPs = map[netip.Addr]bool{}
 	for _, ip := range internalOpenIPs {
 		s.internalOpenIPs[ip.Unmap()] = true
+	}
+	for _, o := range opts {
+		o(s)
 	}
 
 	r := chi.NewRouter()
@@ -170,6 +178,10 @@ func NewServer(logger *slog.Logger, store domain.Store, jm domain.JobManager, gi
 	// No-auth operator-console read model. A single snapshot of vitals, the
 	// in-flight builds, the queue, all projects, and a recent activity feed.
 	r.Get("/internal/dashboard", s.handleDashboard)
+
+	// Today's build figures for a small display (stats.go). Besides the
+	// /internal tokens, the stats-only tokens read this and nothing else.
+	r.Get(statsTodayPath, s.handleStatsToday)
 
 	// No-auth build traces (durable per-build state history). The live WS stream
 	// is discarded when a build ends; these read the persisted snapshot so the
@@ -339,6 +351,16 @@ func (s *server) internalAuth(next http.Handler) http.Handler {
 				if subtle.ConstantTimeCompare(got, []byte(want)) == 1 {
 					next.ServeHTTP(w, r)
 					return
+				}
+			}
+			// A stats-only token, in the Authorization header, reads today's
+			// stats and is refused on every other route and method.
+			if ok && r.Method == http.MethodGet && r.URL.Path == statsTodayPath {
+				for _, want := range s.statsTokens {
+					if subtle.ConstantTimeCompare(got, []byte(want)) == 1 {
+						next.ServeHTTP(w, r)
+						return
+					}
 				}
 			}
 		}

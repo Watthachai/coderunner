@@ -124,6 +124,11 @@ type Config struct {
 	// leaves /internal open, and a malformed entry stops startup.
 	InternalTokenHashes map[string]string
 
+	// StatsTokenHashes are bearer tokens that read GET /internal/stats/today and
+	// nothing else (a desk display), each by its SHA-256 hex (name -> hash). Set
+	// as CRN_STATS_TOKEN_SHA256="display=<sha256>"; a malformed entry stops startup.
+	StatsTokenHashes map[string]string
+
 	// InternalOpenIPs may call /internal/* without a token: the addresses their
 	// connections come from, as the server sees them (never a forwarded header).
 	// Set as CRN_INTERNAL_OPEN_IPS="172.168.1.128" (comma or space separated, one
@@ -437,11 +442,16 @@ func Load() (*Config, error) {
 	}
 	cfg.FTCDVCallbackOrgs = callbackOrgs
 
-	tokenHashes, err := parseTokenHashes(os.Getenv("CRN_INTERNAL_TOKEN_SHA256"))
+	tokenHashes, err := parseTokenHashes("CRN_INTERNAL_TOKEN_SHA256", os.Getenv("CRN_INTERNAL_TOKEN_SHA256"))
 	if err != nil {
 		return nil, err
 	}
 	cfg.InternalTokenHashes = tokenHashes
+	statsHashes, err := parseTokenHashes("CRN_STATS_TOKEN_SHA256", os.Getenv("CRN_STATS_TOKEN_SHA256"))
+	if err != nil {
+		return nil, err
+	}
+	cfg.StatsTokenHashes = statsHashes
 
 	for _, raw := range strings.FieldsFunc(os.Getenv("CRN_INTERNAL_OPEN_IPS"), func(r rune) bool { return r == ',' || r == ' ' }) {
 		ip, err := netip.ParseAddr(raw)
@@ -525,7 +535,7 @@ var gitlabProject = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*(?:/[a-z0-9][a-z0-9.
 
 // parseTokenHashes reads CRN_INTERNAL_TOKEN_SHA256: comma-separated
 // <name>=<sha256 hex> entries.
-func parseTokenHashes(raw string) (map[string]string, error) {
+func parseTokenHashes(key, raw string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, entry := range strings.Split(raw, ",") {
 		entry = strings.TrimSpace(entry)
@@ -535,7 +545,7 @@ func parseTokenHashes(raw string) (map[string]string, error) {
 		name, hash, ok := strings.Cut(entry, "=")
 		name, hash = strings.TrimSpace(name), strings.ToLower(strings.TrimSpace(hash))
 		if _, err := hex.DecodeString(hash); !ok || name == "" || len(hash) != 64 || err != nil {
-			return nil, fmt.Errorf("config: CRN_INTERNAL_TOKEN_SHA256 entry %q is not <name>=<sha256 hex>", entry)
+			return nil, fmt.Errorf("config: %s entry %q is not <name>=<sha256 hex>", key, entry)
 		}
 		out[name] = hash
 	}

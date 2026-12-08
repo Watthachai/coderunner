@@ -22,6 +22,14 @@ import (
 // dropped when the test ends.
 func openScratchStore(t *testing.T) domain.Store {
 	t.Helper()
+	st, _ := openScratchStoreDSN(t)
+	return st
+}
+
+// openScratchStoreDSN is openScratchStore that also gives the scoped DSN, for a
+// test that has to set columns no store method writes.
+func openScratchStoreDSN(t *testing.T) (domain.Store, string) {
+	t.Helper()
 	dsn := os.Getenv("CRN_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set CRN_TEST_DATABASE_URL to a disposable Postgres to run store integration tests")
@@ -75,7 +83,7 @@ func openScratchStore(t *testing.T) domain.Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	return st
+	return st, scoped
 }
 
 func TestBuildSettingsRoundTrip(t *testing.T) {

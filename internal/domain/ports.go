@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"io"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -153,6 +154,10 @@ type Store interface {
 	// It is computed from a handful of parameter-free queries; slices are always
 	// non-nil (so JSON renders [] not null).
 	DashboardSnapshot(ctx context.Context) (*DashboardSnapshot, error)
+	// StatsToday is the build figures for the day [from, to): counts of what
+	// finished in it, build seconds and cost, its newest finished builds, and
+	// what is building or queued now. Date, TZ and GeneratedAt are the caller's.
+	StatsToday(ctx context.Context, from, to time.Time) (*StatsToday, error)
 
 	// --- Build traces (durable per-build state history) ---
 	// SaveJobTrace snapshots one build's normalized event stream + derived

@@ -415,3 +415,29 @@ func TestAIRouterSitesComeFromEnv(t *testing.T) {
 		t.Errorf("empty: AIRouterSites = %q", cfg.AIRouterSites)
 	}
 }
+
+// The desk display's token reads today's stats and nothing else; its hash sits
+// apart from the /internal tokens.
+func TestStatsTokenHashesComeFromEnv(t *testing.T) {
+	requiredEnv(t)
+	display := strings.Repeat("5A", 32)
+	t.Setenv("CRN_STATS_TOKEN_SHA256", "display="+display)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.StatsTokenHashes) != 1 || cfg.StatsTokenHashes["display"] != strings.ToLower(display) {
+		t.Errorf("StatsTokenHashes = %v", cfg.StatsTokenHashes)
+	}
+	if _, ok := cfg.InternalTokenHashes["display"]; ok {
+		t.Errorf("the stats token leaked into InternalTokenHashes: %v", cfg.InternalTokenHashes)
+	}
+}
+
+func TestStatsTokenHashThatIsNoSHA256StopsStartup(t *testing.T) {
+	requiredEnv(t)
+	t.Setenv("CRN_STATS_TOKEN_SHA256", "display=abc")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "CRN_STATS_TOKEN_SHA256") {
+		t.Errorf("Load() err = %v, want one naming CRN_STATS_TOKEN_SHA256", err)
+	}
+}
