@@ -1054,6 +1054,9 @@ type ingestBody struct {
 	// FeedbackWidget opts this build into the 💬 feedback widget. Absent or
 	// false ships without it (the default for customer deliveries).
 	FeedbackWidget *bool `json:"feedback_widget,omitempty"`
+	// System, when present, makes this project a module of a customer system
+	// built into one repo (system.go). Absent: the project builds on its own.
+	System *systemSpec `json:"system,omitempty"`
 }
 
 // handleIngest accepts a full project payload from FBD, ensures the org and
@@ -1099,7 +1102,25 @@ func (s *server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		projectID = id
 	}
 
+	// A module of a customer system builds in the system's repo: every module
+	// but the first is queued on the first one's project (system.go).
+	if body.System != nil {
+		base, err := validateSystem(body.System, projectID)
+		if err != nil {
+			s.writeError(w, r, http.StatusBadRequest, err.Error())
+			return
+		}
+		if base != projectID {
+			s.ingestModule(w, r, body, orgID, base)
+			return
+		}
+	}
+
 	existing, err := s.store.GetProject(r.Context(), projectID)
+	storedName := body.Name
+	if err == nil {
+		storedName = existing.Name
+	}
 	if err == nil && existing.OrgID != orgID {
 		// The build is the owning org's: the org picks the registry the image
 		// is pushed to, so a request naming another org must not move it.
@@ -1124,6 +1145,7 @@ func (s *server) handleIngest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		projectID = proj.ID // CreateProject may have generated the id
+		storedName = proj.Name
 	} else if err != nil {
 		s.logger.Error("get project failed", "err", err, "project_id", projectID)
 		s.writeError(w, r, http.StatusInternalServerError, "lookup failed")
@@ -1133,6 +1155,9 @@ func (s *server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	// Re-encode the FULL ingest body (incl files) as the job payload so the jobs
 	// layer materializes the files and composes the prompt from brd/prd/prompts.
 	payloadBytes, err := json.Marshal(body)
+	if body.System != nil {
+		payloadBytes, err = systemJobPayload(body, storedName)
+	}
 	if err != nil {
 		s.logger.Error("marshal job payload failed", "err", err, "project_id", projectID)
 		s.writeError(w, r, http.StatusInternalServerError, "could not encode payload")
