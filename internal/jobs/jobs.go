@@ -1411,6 +1411,22 @@ func (m *manager) buildAndPushImage(ctx context.Context, workDir string, spec pa
 		appTag = buildstep.CommitImageTag(m.registryFor(job), spec.Name, job.ProjectID.String(), commitSHA)
 		dockerfile, buildArgs = repo.Image.Dockerfile, repo.Image.BuildArgs(commitSHA)
 		labels = repoImageLabels(job, commitSHA, repo.Image)
+		if m.registryFor(job) != "" && (gate != nil || m.helperPushes(job)) {
+			digest, found, err := m.commitImageInRegistry(ctx, appTag)
+			if err != nil {
+				return "", fmt.Errorf("candidate acceptance: %w", err)
+			}
+			if found {
+				if err := m.store.SetJobDockerTag(ctx, job.ID, appTag); err != nil {
+					log.Warn("persist image tag failed", "err", err)
+				}
+				job.DockerTag = appTag
+				m.publishText(job.ID, fmt.Sprintf("✓ %s is already in the registry = %s: the image of this commit, which an earlier build built and pushed. "+
+					"This build changed nothing, so it ships that image and builds and pushes nothing.", appTag, digest))
+				log.Info("docker image ready: the commit's image is already in the registry", "app", appTag, "digest", digest)
+				return digest, nil
+			}
+		}
 	} else if labels, err = imageLabels(buildDir, job, commitSHA); err != nil {
 		return "", err
 	}
@@ -1514,6 +1530,30 @@ func (m *manager) buildAndPushImage(ctx context.Context, workDir string, spec pa
 	})
 	log.Info("docker image ready", "app", appTag, "pushed", registry != "", "digest", digest)
 	return digest, nil
+}
+
+// commitImageInRegistry says whether the registry already holds appTag, the image of a
+// commit of an app with its own Dockerfile, and its digest. Its tag is the commit, so
+// it is that commit's image: a build that changed nothing (FTC DV asked Warehouse_MTS
+// #6, 9 Dec 2026, for a new build with no change) ships it rather than fail on pushing a
+// tag twice. A tag the registry names without a sha256 digest is an error.
+func (m *manager) commitImageInRegistry(ctx context.Context, appTag string) (string, bool, error) {
+	ref, err := buildstep.ParseImageRef(appTag)
+	if err != nil {
+		return "", false, err
+	}
+	tags, err := m.readRegistryTags(ctx, ref)
+	if err != nil {
+		return "", false, err
+	}
+	digest, found := tags[ref.Repository][ref.Tag]
+	if !found {
+		return "", false, nil
+	}
+	if !sha256Digest.MatchString(digest) {
+		return "", false, fmt.Errorf("%s:%s is already in the registry, but the registry gives it no digest (%q), and a tag is never pushed twice", ref.Repository, ref.Tag, digest)
+	}
+	return digest, true, nil
 }
 
 // SetForbiddenValuesDir says where each project's list of forbidden value hashes lives

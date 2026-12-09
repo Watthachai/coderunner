@@ -233,3 +233,51 @@ func TestTheWidgetIsAddedToANextAppWithItsOwnDockerfile(t *testing.T) {
 		t.Errorf("the build does not say the widget is in and what the app's deployment must pass it:\n%s", raw)
 	}
 }
+
+// An app with its own Dockerfile tags its image with the commit. A build that changes
+// nothing (FTC DV's "no change, build again", Warehouse_MTS #6, 9 Dec 2026) has the
+// commit an earlier build already pushed: it ships that image, as a reused build of
+// CRN's own apps does, and builds and pushes nothing, since a tag is never pushed twice.
+func TestABuildThatChangesNothingShipsTheImageOfItsCommit(t *testing.T) {
+	const earlier = "sha256:" + "e5" + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd"
+	o := billingOpts(func(agentRun) {})
+	o.tags = func(tags buildstep.RegistryTags, ref buildstep.ImageRef, _ bool) {
+		tags[ref.Repository][ref.Tag] = earlier
+	}
+	run := runPipelineWith(t, o)
+	if !hasStatus(run, "released") {
+		t.Fatalf("no released:\n%s\n%s", events(run), run.logs)
+	}
+	head := run.head(t)
+	for _, b := range run.bodies {
+		if b["status"] != "released" {
+			continue
+		}
+		if ref, _ := b["image_ref"].(string); !strings.HasSuffix(ref, ":"+head) {
+			t.Errorf("released names %q, want the image tagged with the commit %s", ref, head)
+		}
+		if b["image_digest"] != earlier {
+			t.Errorf("released carries %v, want the digest the registry holds, %s", b["image_digest"], earlier)
+		}
+	}
+	if indexOf(run.events, "docker build") >= 0 || indexOf(run.events, "crn-push push") >= 0 {
+		t.Errorf("it built or pushed again:\n%s", events(run))
+	}
+	raw, _ := json.Marshal(run.store.trace)
+	if !strings.Contains(string(raw), "already in the registry") {
+		t.Errorf("the build does not say it ships the image already there:\n%s", raw)
+	}
+}
+
+// What the registry says is there must be a digest, or the build stops as before.
+func TestAnEarlierImageWithoutADigestIsNotShipped(t *testing.T) {
+	o := billingOpts(func(agentRun) {})
+	o.tags = func(tags buildstep.RegistryTags, ref buildstep.ImageRef, _ bool) {
+		tags[ref.Repository][ref.Tag] = "latest"
+	}
+	run := runPipelineWith(t, o)
+	failedAndNeverReleased(t, run)
+	if indexOf(run.events, "crn-push push") >= 0 {
+		t.Errorf("it pushed:\n%s", events(run))
+	}
+}
