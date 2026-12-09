@@ -103,6 +103,9 @@ type server struct {
 	// statsTokens are bearer tokens that read GET /internal/stats/today and
 	// nothing else, name -> SHA-256 hex (WithStatsTokens).
 	statsTokens map[string]string
+	// ftcdvOrgs are the orgs whose builds report to FTC DV (WithFTCDVOrgs). A build
+	// the operator starts in one of them reports nothing (ftcdv.go).
+	ftcdvOrgs map[uuid.UUID]bool
 	// now is the clock today's stats are read by; nil is time.Now.
 	now func() time.Time
 }
@@ -336,8 +339,14 @@ func (s *server) fromOpenIP(r *http.Request) bool {
 // Without tokens /internal stays open.
 func (s *server) internalAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if len(s.internalTokens) == 0 || r.Method == http.MethodOptions || !strings.HasPrefix(r.URL.Path, "/internal/") || s.fromOpenIP(r) {
+		if len(s.internalTokens) == 0 || r.Method == http.MethodOptions || !strings.HasPrefix(r.URL.Path, "/internal/") {
 			next.ServeHTTP(w, r)
+			return
+		}
+		if s.fromOpenIP(r) {
+			// The open addresses are the operator's own (the dashboard on their laptop).
+			ip, _ := r.Context().Value(peerKey{}).(netip.Addr)
+			next.ServeHTTP(w, withCaller(r, caller{name: "the operator's open address " + ip.String(), operator: true}))
 			return
 		}
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -347,9 +356,9 @@ func (s *server) internalAuth(next http.Handler) http.Handler {
 		if token != "" {
 			sum := sha256.Sum256([]byte(token))
 			got := []byte(hex.EncodeToString(sum[:]))
-			for _, want := range s.internalTokens {
+			for name, want := range s.internalTokens {
 				if subtle.ConstantTimeCompare(got, []byte(want)) == 1 {
-					next.ServeHTTP(w, r)
+					next.ServeHTTP(w, withCaller(r, caller{name: "the " + name + " token", operator: name == operatorToken}))
 					return
 				}
 			}
@@ -1130,14 +1139,14 @@ func (s *server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	job, err := s.jm.Enqueue(r.Context(), projectID, orgID, payloadBytes)
+	job, withheld, err := s.enqueueBuild(r, projectID, orgID, payloadBytes, domain.EnqueueOptions{})
 	if err != nil {
 		s.logger.Error("enqueue job failed", "err", err, "project_id", projectID)
 		s.writeError(w, r, http.StatusInternalServerError, "could not enqueue build")
 		return
 	}
 
-	s.writeJSON(w, r, http.StatusAccepted, map[string]any{
+	s.writeJSON(w, r, http.StatusAccepted, withFTCDV(map[string]any{
 		"project_id": projectID,
 		"job_id":     job.ID,
 		"build_no":   job.BuildNo,
@@ -1145,7 +1154,7 @@ func (s *server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		"git_remote": s.gitRemote,
 		"git_branch": "crn/" + branchSlug(body.Name) + "-" + projectID.String()[:8],
 		"status":     job.Status,
-	})
+	}, withheld))
 }
 
 // editProjectBody is the POST /internal/projects/{id}/edit payload: a free-text
@@ -1249,12 +1258,7 @@ func (s *server) handleEditProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var job *domain.Job
-	if opts.JobID == uuid.Nil && !opts.Rehearsal && len(opts.Attachments) == 0 {
-		job, err = s.jm.Enqueue(r.Context(), project.ID, project.OrgID, payload)
-	} else {
-		job, err = s.jm.EnqueueWith(r.Context(), project.ID, project.OrgID, payload, opts)
-	}
+	job, withheld, err := s.enqueueBuild(r, project.ID, project.OrgID, payload, opts)
 	if err != nil {
 		s.logger.Error("enqueue edit job failed", "err", err, "project_id", projectID)
 		s.writeError(w, r, http.StatusInternalServerError, "could not enqueue build")
@@ -1265,7 +1269,7 @@ func (s *server) handleEditProject(w http.ResponseWriter, r *http.Request) {
 	for i, p := range pictures {
 		receipts[i] = pictureReceipt{Item: p.Item, Name: p.Name, SHA256: p.SHA256, Size: p.Size}
 	}
-	s.writeJSON(w, r, http.StatusAccepted, map[string]any{
+	s.writeJSON(w, r, http.StatusAccepted, withFTCDV(map[string]any{
 		"job_id":               job.ID,
 		"build_no":             job.BuildNo,
 		"git_branch":           "crn/" + branchSlug(project.Name) + "-" + project.ID.String()[:8],
@@ -1273,7 +1277,7 @@ func (s *server) handleEditProject(w http.ResponseWriter, r *http.Request) {
 		"rehearsal":            job.Rehearsal,
 		"attachments_received": len(pictures),
 		"attachments":          receipts,
-	})
+	}, withheld))
 }
 
 // freezeBody is the PUT /internal/projects/{id}/freeze payload.
@@ -1460,7 +1464,7 @@ func (s *server) handleApproveFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	job, err := s.jm.Enqueue(r.Context(), project.ID, project.OrgID, payload)
+	job, _, err := s.enqueueBuild(r, project.ID, project.OrgID, payload, domain.EnqueueOptions{})
 	if err != nil {
 		s.logger.Error("enqueue feedback edit failed", "err", err, "feedback_id", id)
 		s.writeError(w, r, http.StatusInternalServerError, "could not enqueue build")
@@ -1656,18 +1660,18 @@ func (s *server) handleFixIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	job, err := s.jm.Enqueue(r.Context(), project.ID, project.OrgID, payload)
+	job, withheld, err := s.enqueueBuild(r, project.ID, project.OrgID, payload, domain.EnqueueOptions{})
 	if err != nil {
 		s.logger.Error("enqueue fix-issue job failed", "err", err, "project_id", projectID)
 		s.writeError(w, r, http.StatusInternalServerError, "could not enqueue build")
 		return
 	}
 
-	s.writeJSON(w, r, http.StatusAccepted, map[string]any{
+	s.writeJSON(w, r, http.StatusAccepted, withFTCDV(map[string]any{
 		"job_id":   job.ID,
 		"build_no": job.BuildNo,
 		"status":   job.Status,
-	})
+	}, withheld))
 }
 
 // editRequestBody is the POST /projects/{id}/edit-request payload.

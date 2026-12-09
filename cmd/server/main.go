@@ -205,7 +205,7 @@ func run() error {
 	// api.NewServer registers all routes and returns an http.Handler. The git
 	// remote is echoed back to FBD in the ingest response.
 	handler := api.NewServer(logger, st, jobManager, cfg.GitRemote, cfg.GithubOwner, cfg.ProjectsDir, cfg.TerminalShell, cfg.TerminalEnabled, cfg.ClaudeBinPath, claudeDefaults, cfg.InternalTokenHashes, cfg.InternalOpenIPs, authMonitor.Status,
-		api.WithStatsTokens(cfg.StatsTokenHashes))
+		api.WithStatsTokens(cfg.StatsTokenHashes), api.WithFTCDVOrgs(cfg.FTCDVCallbackOrgs))
 
 	// /feedback-ai is the 💬 assistant's AI, which apps' routes call server to server
 	// with their own key (internal/aiassist); everything else is the API.
