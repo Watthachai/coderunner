@@ -614,6 +614,21 @@ func (m *manager) runJob(ctx context.Context, job *domain.Job) {
 
 	spec := parsePayload(job.Payload, m.logger)
 
+	// A module of a customer system: B-01's first build, or a module edit of the
+	// system repo once it has built, or refused (system.go). Decided now, not when
+	// queued: a module sent right behind B-01 finds B-01 built by the time it runs.
+	if spec.System != nil {
+		built, err := m.everBuilt(ctx, job.ProjectID)
+		if err != nil {
+			m.finishFailed(ctx, job, "look up the system's earlier builds: "+err.Error(), traceMeta{mode: buildMode(spec)})
+			return
+		}
+		if spec, err = systemPlan(spec, built); err != nil {
+			m.finishFailed(ctx, job, err.Error(), traceMeta{mode: buildMode(spec)})
+			return
+		}
+	}
+
 	// meta accumulates what the durable trace will record. It is threaded through
 	// every terminal path so a build that dies late still remembers how far it
 	// got — a failure at the image step used to lose the commit it had already
@@ -711,6 +726,15 @@ func (m *manager) runJob(ctx context.Context, job *domain.Job) {
 			return
 		}
 		log.Info("edit workspace ready", "workdir", workDir, "branch", pushBranch)
+		if spec.System != nil {
+			// The module's prototype, beside the system repo it is added to.
+			m.publishPhase(job.ID, "materialize")
+			if err := writeIncoming(workDir, spec.Files); err != nil {
+				m.finishFailed(ctx, job, "materialize the module's prototype: "+err.Error(), meta)
+				return
+			}
+			log.Info("module prototype in place", "module", spec.System.Module.Code, "files", len(spec.Files))
+		}
 		if gate.listed() {
 			if gate.base, err = buildstep.HeadCommit(runCtx, workDir, m.logger); err != nil {
 				m.finishFailed(ctx, job, "read the branch's head: "+err.Error(), meta)
@@ -860,6 +884,14 @@ func (m *manager) runJob(ctx context.Context, job *domain.Job) {
 	} else {
 		log.Info("claude step skipped (CRN_RUN_CLAUDE=false)")
 		m.publishPhase(job.ID, "claude_skipped")
+	}
+
+	// A module's prototype never stays in the system repo, whatever the agent left.
+	if spec.System != nil {
+		if err := dropIncoming(workDir); err != nil {
+			m.finishFailed(ctx, job, "remove the module's prototype: "+err.Error(), meta)
+			return
+		}
 	}
 
 	// No picture of the request may leave in the commit or the image, under any name.

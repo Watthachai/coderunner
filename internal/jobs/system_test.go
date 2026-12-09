@@ -1,11 +1,18 @@
 package jobs
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/Watthachai/fitt-coderunner/internal/buildstep"
+	"github.com/Watthachai/fitt-coderunner/internal/domain"
 )
 
 // A system job is queued on the system's base project (internal/api/system.go).
@@ -129,4 +136,104 @@ func paths(files []buildstep.FileEntry) []string {
 		out[i] = f.Path
 	}
 	return out
+}
+
+type systemTraceStore struct {
+	domain.Store
+	traces []*domain.BuildTrace
+}
+
+func (s *systemTraceStore) ListBuildTraces(context.Context, uuid.UUID) ([]*domain.BuildTrace, error) {
+	return s.traces, nil
+}
+
+func TestEverBuiltNeedsADoneBuild(t *testing.T) {
+	st := &systemTraceStore{traces: []*domain.BuildTrace{{Outcome: "failed"}, {Outcome: "cancelled"}}}
+	m := &manager{store: st}
+	if built, err := m.everBuilt(context.Background(), uuid.New()); err != nil || built {
+		t.Fatalf("failed and cancelled builds only: built=%v err=%v, want false", built, err)
+	}
+	st.traces = append(st.traces, &domain.BuildTrace{Outcome: string(domain.JobDone)})
+	if built, err := m.everBuilt(context.Background(), uuid.New()); err != nil || !built {
+		t.Fatalf("with a done build: built=%v err=%v, want true", built, err)
+	}
+}
+
+func TestIncomingIsReplacedAndNeverLeftBehind(t *testing.T) {
+	work := t.TempDir()
+	stale := filepath.Join(work, "incoming", "b-02", "old.zip")
+	if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stale, []byte("from a failed run"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeIncoming(work, []buildstep.FileEntry{{Path: "incoming/b-02/module.zip", Content: "zip"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a stale prototype from an earlier run is still there")
+	}
+	if got, err := os.ReadFile(filepath.Join(work, "incoming", "b-02", "module.zip")); err != nil || string(got) != "zip" {
+		t.Errorf("the module's zip was not written: %q %v", got, err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "app.ts"), []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := dropIncoming(work); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(work, "incoming")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("incoming/ is still in the work dir: it would be committed")
+	}
+	if _, err := os.Stat(filepath.Join(work, "app.ts")); err != nil {
+		t.Errorf("dropIncoming touched the app: %v", err)
+	}
+}
+
+// The whole job, through the pipeline harness: a module of a system that has built
+// is an edit of the base's branch — on top of what it held, not a fresh force-push —
+// the agent finds the module's prototype under incoming/b-02/, and nothing of it is
+// in the commit.
+func TestASystemModuleIsAddedToTheBaseRepoAndItsPrototypeNeverCommitted(t *testing.T) {
+	var sawZip bool
+	var prompt string
+	run := runPipelineWith(t, pipelineOpts{
+		builtBefore: true,
+		payload: func(f map[string]any) {
+			var p map[string]any
+			if err := json.Unmarshal(systemJobPayload(t, "B-02", "app"), &p); err != nil {
+				t.Fatal(err)
+			}
+			for k := range f {
+				delete(f, k)
+			}
+			for k, v := range p {
+				f[k] = v
+			}
+		},
+		agent: func(a agentRun) {
+			_, err := os.Stat(filepath.Join(a.spec.WorkDir, "incoming", "b-02", "module.zip"))
+			sawZip = err == nil
+			prompt = a.spec.Prompt
+		},
+	})
+	if !hasStatus(run, "released") {
+		t.Fatalf("no released:\n%s\n%s", strings.Join(run.events, "\n"), run.logs)
+	}
+	if !sawZip {
+		t.Errorf("the agent did not find the module's prototype under incoming/b-02/")
+	}
+	if !strings.Contains(prompt, "เพิ่มหรืออัปเดตโมดูล B-02") || !strings.Contains(prompt, "You are editing an existing project") {
+		t.Errorf("the agent was not asked to add the module to the existing repo:\n%s", prompt)
+	}
+	head := run.head(t)
+	if parent := git(t, run.remote, "rev-parse", head+"^"); parent != run.seed {
+		t.Errorf("the module was not committed on top of the system's branch (parent %s, seed %s)", parent, run.seed)
+	}
+	for _, name := range strings.Split(git(t, run.remote, "ls-tree", "-r", "--name-only", head), "\n") {
+		if strings.HasPrefix(name, "incoming/") {
+			t.Errorf("the commit holds %s: a module's prototype must never be committed", name)
+		}
+	}
 }

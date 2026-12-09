@@ -165,6 +165,8 @@ type pipelineStore struct {
 	lastSession    string
 	picturesSince  bool
 	lastSessionJob uuid.UUID
+	// builtBefore makes the project's history hold a successful build.
+	builtBefore bool
 }
 
 func (s *pipelineStore) UpdateJobStatus(_ context.Context, _ uuid.UUID, st domain.JobStatus, msg string) error {
@@ -185,6 +187,9 @@ func (s *pipelineStore) SetJobClaudeConfig(context.Context, uuid.UUID, string, s
 }
 func (s *pipelineStore) SetJobSession(context.Context, uuid.UUID, string) error { return nil }
 func (s *pipelineStore) ListBuildTraces(context.Context, uuid.UUID) ([]*domain.BuildTrace, error) {
+	if s.builtBefore {
+		return []*domain.BuildTrace{{Outcome: string(domain.JobDone)}}, nil
+	}
 	return nil, nil
 }
 func (s *pipelineStore) SetJobDockerTag(_ context.Context, _ uuid.UUID, tag string) error {
@@ -299,6 +304,10 @@ type pipelineOpts struct {
 	delivery string
 	env      map[string]string
 	change   string
+	// payload changes the job's payload before the build runs.
+	payload func(fields map[string]any)
+	// builtBefore says the project has a successful build in its history.
+	builtBefore bool
 	agent    func(agentRun) // when set, the build runs this as its agent
 	// reviewMin is the item count from which a second agent reviews the items; zero: never.
 	reviewMin int
@@ -524,7 +533,7 @@ func runPipelineWith(t *testing.T, o pipelineOpts) pipelineRun {
 	}
 
 	org := uuid.New()
-	st := &pipelineStore{lastSession: o.lastSession, picturesSince: o.picturesSince}
+	st := &pipelineStore{lastSession: o.lastSession, picturesSince: o.picturesSince, builtBefore: o.builtBefore}
 	var logs strings.Builder
 	sink := &syncWriter{w: &logs}
 	logger := slog.New(slog.NewTextHandler(sink, nil))
@@ -675,6 +684,9 @@ func runPipelineWith(t *testing.T, o pipelineOpts) pipelineRun {
 	}()
 
 	fields := map[string]any{"mode": "edit", "change": o.change, "name": "app", "feedback_widget": o.widget}
+	if o.payload != nil {
+		o.payload(fields)
+	}
 	jobID := uuid.New()
 	if o.pictures != nil {
 		mgr.SetAttachmentsDir(filepath.Join(root, "attachments"))

@@ -1,12 +1,18 @@
 package jobs
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/Watthachai/fitt-coderunner/internal/buildstep"
+	"github.com/Watthachai/fitt-coderunner/internal/domain"
 )
 
 // A customer system is several FITT Builder projects (modules B-01, B-02, …)
@@ -125,4 +131,33 @@ func systemLayoutNote(sys *systemPayload) string {
 		"Build it in the system layout from the start, as the fitt-build skill's " + systemReference + " describes: " +
 		"the module menu (A-01) as the home page, users and rights per module (A-02), and this prototype as module " + sys.Module.Code + ". " +
 		"Only this module's screens are built now; the menu lists the modules the app contains, and later builds add the others."
+}
+
+// everBuilt reports whether the project has a successful build: for a system
+// job's base project, whether the system repo exists to add a module to.
+func (m *manager) everBuilt(ctx context.Context, projectID uuid.UUID) (bool, error) {
+	traces, err := m.store.ListBuildTraces(ctx, projectID)
+	if err != nil {
+		return false, err
+	}
+	for _, t := range traces {
+		if t.Outcome == string(domain.JobDone) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// writeIncoming puts the module's prototype into the system repo's work dir,
+// replacing whatever an earlier run left under incoming/.
+func writeIncoming(workDir string, files []buildstep.FileEntry) error {
+	if err := dropIncoming(workDir); err != nil {
+		return err
+	}
+	return buildstep.WriteFiles(workDir, files)
+}
+
+// dropIncoming removes incoming/ so no prototype is ever committed or shipped.
+func dropIncoming(workDir string) error {
+	return os.RemoveAll(filepath.Join(workDir, "incoming"))
 }
