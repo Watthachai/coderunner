@@ -71,7 +71,7 @@ func TestTheSecondOfTwoCallsInOneMessageIsSeen(t *testing.T) {
 func TestEditPromptsAskForEveryItemAndAReportOnEach(t *testing.T) {
 	prompts := map[string]string{
 		"edit":       editPrompt("1. Rename the sidebar label\n2. How do I see a deal's owner?"),
-		"repo image": repoImagePrompt("1. Rename the sidebar label", &buildstep.RepoImage{SchemaVersion: 1, Dockerfile: "deploy/billing.Dockerfile"}),
+		"repo image": repoImagePrompt("1. Rename the sidebar label", &buildstep.RepoImage{SchemaVersion: 1, Dockerfile: "deploy/billing.Dockerfile"}, false),
 	}
 	for name, p := range prompts {
 		for _, want := range []string{"every item", "yourself", "item by item", "not changed, and why", "answer"} {

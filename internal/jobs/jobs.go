@@ -773,10 +773,16 @@ func (m *manager) runJob(ctx context.Context, job *domain.Job) {
 		m.finishFailed(ctx, job, err.Error(), meta)
 		return
 	}
+	// ownNext: a Next.js app built with its own Dockerfile still gets CRN's widget when a
+	// build asks for it (Warehouse_MTS, 9 Dec 2026: its owner's Dockerfile, vendored xlsx
+	// and prisma db push, which CRN's release check and Dockerfile would not take). The
+	// widget is source the owner's Dockerfile builds; nothing of the owner's changes.
+	ownNext := repoImage.Image != nil && buildstep.IsNextApp(workDir)
 	if repoImage.Image != nil {
 		log.Info("the image is built with the repository's own Dockerfile", "dockerfile", repoImage.Image.Dockerfile)
 		if spec.Mode == "edit" {
-			claudePrompt = repoImagePrompt(spec.Change, repoImage.Image)
+			asked, _ := feedbackWidgetPlan(spec, buildstep.HasFeedbackWidget(workDir))
+			claudePrompt = repoImagePrompt(spec.Change, repoImage.Image, ownNext && asked && m.feedbackIngestURL != "")
 		}
 	}
 
@@ -808,7 +814,7 @@ func (m *manager) runJob(ctx context.Context, job *domain.Job) {
 	// after (below), so what ships is CRN's whatever the agent did to it. OKR build 17
 	// (23 Nov 2026) passed its tests beside an earlier widget, then failed the release
 	// check on the one CRN put in after: the app's own test of env names.
-	if inject, _ := feedbackWidgetPlan(spec, buildstep.HasFeedbackWidget(workDir)); inject && spec.Mode == "edit" && repoImage.Image == nil {
+	if inject, _ := feedbackWidgetPlan(spec, buildstep.HasFeedbackWidget(workDir)); inject && spec.Mode == "edit" && (repoImage.Image == nil || ownNext) {
 		if n, err := buildstep.InjectFeedbackWidget(workDir, job.ProjectID.String(), m.feedbackIngestURL, m.logger); err != nil {
 			log.Warn("feedback widget: not in place before the agent; CRN puts it in after", "err", err)
 		} else if n > 0 {
@@ -877,12 +883,12 @@ func (m *manager) runJob(ctx context.Context, job *domain.Job) {
 	// shipped. Injection is best-effort; a widget that cannot be removed fails the
 	// build, because shipping it would break the default.
 	switch inject, removeOld := feedbackWidgetPlan(spec, buildstep.HasFeedbackWidget(workDir)); {
-	case repoImage.Image != nil:
-		// CRN puts the widget into a Next.js app or plain HTML; an app with its own
+	case repoImage.Image != nil && !ownNext:
+		// CRN puts the widget into a Next.js app or plain HTML; any other app with its own
 		// Dockerfile is its owner's to change (FITT Billing: no widget, web/ untouched).
-		log.Info("feedback widget: not for an app built with its own Dockerfile", "asked", inject)
+		log.Info("feedback widget: not for an app built with its own Dockerfile that is not Next.js", "asked", inject)
 		if inject {
-			m.publishText(job.ID, "💬 feedback widget not added: this app is built with its own Dockerfile ("+buildstep.RepoImageFile+"), which CRN does not change.")
+			m.publishText(job.ID, "💬 feedback widget not added: this app is built with its own Dockerfile ("+buildstep.RepoImageFile+") and is not a Next.js app, so CRN does not change it.")
 		}
 	case inject:
 		if n, injErr := buildstep.InjectFeedbackWidget(workDir, job.ProjectID.String(), m.feedbackIngestURL, m.logger); injErr != nil {
@@ -891,6 +897,12 @@ func (m *manager) runJob(ctx context.Context, job *domain.Job) {
 			return
 		} else if n > 0 {
 			log.Info("injected feedback widget", "html_files", n)
+			if ownNext {
+				// CRN writes no crn.runtime.json or compose for this app: say what its
+				// deployment has to pass the widget.
+				m.publishText(job.ID, "💬 feedback widget added. This app builds with its own Dockerfile, which CRN did not change; "+
+					"for 💬 to work, the app's deployment must pass "+strings.Join(buildstep.WidgetEnvNames(), ", ")+".")
+			}
 		}
 	case removeOld:
 		if _, rmErr := buildstep.RemoveFeedbackWidget(workDir, m.logger); rmErr != nil {
@@ -1685,11 +1697,18 @@ func userNote(user string) string {
 // repoImagePrompt is what an edit build asks of the agent when the repository builds its
 // image with its own Dockerfile: CRN builds and pushes it, and the repository's own rules
 // say what the agent may change.
-func repoImagePrompt(change string, img *buildstep.RepoImage) string {
+//
+// crnWidget says CRN puts its feedback widget into this (Next.js) app in this build; the
+// widget's own prompt (widgetPrompt) follows then.
+func repoImagePrompt(change string, img *buildstep.RepoImage, crnWidget bool) string {
+	add := "do not add a Dockerfile, crn-delivery.json, Next.js or a feedback widget. "
+	if crnWidget {
+		add = "do not add a Dockerfile or crn-delivery.json, and no feedback widget of your own: CRN puts its own in, as said below. "
+	}
 	return "You are working in an existing repository in the current directory. " +
 		"It builds its image with its own Dockerfile, " + img.Dockerfile + ", named in " + buildstep.RepoImageFile + ". " +
 		"When you finish, CRN commits your changes, builds that commit with that Dockerfile and pushes the image itself: " +
-		"do not run docker build or docker push, and do not add a Dockerfile, crn-delivery.json, Next.js or a feedback widget. " +
+		"do not run docker build or docker push, and " + add +
 		"Do not change " + buildstep.RepoImageFile + ", " + img.Dockerfile + " or any .dockerignore: a build that does is stopped. " +
 		ownInstructions +
 		everyItem +

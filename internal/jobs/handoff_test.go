@@ -15,7 +15,7 @@ import (
 func TestAnEditReadsTheTeamsHandoffBeforeChangingItsPart(t *testing.T) {
 	for name, prompt := range map[string]string{
 		"edit":       editPrompt("แก้ยอดรวมในใบแจ้งหนี้"),
-		"repo image": repoImagePrompt("แก้ยอดรวมในใบแจ้งหนี้", &buildstep.RepoImage{SchemaVersion: 1, Dockerfile: "Dockerfile"}),
+		"repo image": repoImagePrompt("แก้ยอดรวมในใบแจ้งหนี้", &buildstep.RepoImage{SchemaVersion: 1, Dockerfile: "Dockerfile"}, false),
 	} {
 		for _, want := range []string{"AGENTS.md", "CLAUDE.md", "CRN.md", "CRN-HANDOFF.md", "docs/billing/CRN-HANDOFF.md", "src/modules/billing", "tests"} {
 			if !strings.Contains(prompt, want) {

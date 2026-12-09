@@ -163,3 +163,73 @@ func TestTheWidgetIsNotAddedToAnAppWithItsOwnDockerfile(t *testing.T) {
 		t.Errorf("the build does not say the widget was left out:\n%s", raw)
 	}
 }
+
+// A Next.js app with its own Dockerfile (Warehouse_MTS, 9 Dec: node 20, xlsx from
+// vendor/, prisma db push, its own on-prem bundle) gets CRN's widget when a build asks
+// for it, and everything that is its owner's stays as it was.
+const (
+	nextOwnImage      = `{"schema_version":1,"dockerfile":"Dockerfile","revision_build_arg":"APP_REVISION"}`
+	nextOwnDockerfile = "FROM node:20-alpine\nARG APP_REVISION\nLABEL org.opencontainers.image.revision=$APP_REVISION\nCOPY vendor ./vendor\n"
+	nextOwnLayout     = "export default function RootLayout({ children }) {\n  return <html><body>{children}</body></html>;\n}\n"
+)
+
+func TestTheWidgetIsAddedToANextAppWithItsOwnDockerfile(t *testing.T) {
+	var prompt string
+	var widgetBefore bool
+	o := pipelineOpts{
+		helper: true, noList: true, delivery: noDeliveryFile, widget: true,
+		seed: map[string]string{
+			buildstep.RepoImageFile: nextOwnImage,
+			"Dockerfile":            nextOwnDockerfile,
+			".dockerignore":         "node_modules\n.next\n",
+			"app/layout.tsx":        nextOwnLayout,
+			"crn.runtime.json":      noDeliveryFile,
+		},
+		env:     map[string]string{"FAKE_IMAGE_JSON": builtAsAsked},
+		manager: func(m *manager) { m.feedbackIngestURL = "http://127.0.0.1:3010/feedback_requests" },
+		agent: func(a agentRun) {
+			if prompt != "" {
+				return
+			}
+			prompt = a.spec.Prompt
+			_, err := os.Stat(filepath.Join(a.spec.WorkDir, "public", "fitt-feedback.js"))
+			widgetBefore = err == nil
+			addEnvExample(a)
+		},
+	}
+	run := runPipelineWith(t, o)
+	if !hasStatus(run, "released") {
+		t.Fatalf("no released:\n%s\n%s", events(run), run.logs)
+	}
+	head := run.head(t)
+	if got := plainGit(t, run.remote, "show", head+":public/fitt-feedback.js"); got == "" {
+		t.Error("the pushed commit has no public/fitt-feedback.js")
+	}
+	if got := plainGit(t, run.remote, "show", head+":app/api/fitt-feedback/route.ts"); !strings.Contains(got, "FITT_FEEDBACK_URL") {
+		t.Errorf("the pushed commit has no widget route:\n%s", got)
+	}
+	if got := plainGit(t, run.remote, "show", head+":app/layout.tsx"); !strings.Contains(got, "fitt-feedback.js") {
+		t.Errorf("the layout does not load the widget:\n%s", got)
+	}
+	if got := plainGit(t, run.remote, "show", head+":Dockerfile"); got+"\n" != nextOwnDockerfile {
+		t.Errorf("the owner's Dockerfile changed:\n%s", got)
+	}
+	for _, name := range []string{"docker-compose.customer.yml", "INSTALL.md", "CRN_VERIFICATION.json", "crn-delivery.json"} {
+		if _, err := os.Stat(filepath.Join(run.context, name)); err == nil {
+			t.Errorf("CRN wrote %s into an app that builds with its own Dockerfile", name)
+		}
+	}
+	if indexOf(run.events, "node verify-delivery.mjs") >= 0 {
+		t.Errorf("the Next.js release check ran:\n%s", events(run))
+	}
+	if !widgetBefore || !strings.Contains(prompt, "FITT_TICKET_WINDOW") {
+		t.Errorf("the agent did not work beside the widget this build ships (in place %v):\n%s", widgetBefore, prompt)
+	}
+	if strings.Contains(prompt, "do not add a Dockerfile, crn-delivery.json, Next.js or a feedback widget") {
+		t.Errorf("the agent is told there is no widget while CRN puts one in:\n%s", prompt)
+	}
+	raw, _ := json.Marshal(run.store.trace)
+	if !strings.Contains(string(raw), "feedback widget added") || !strings.Contains(string(raw), "FITT_FEEDBACK_URL") {
+		t.Errorf("the build does not say the widget is in and what the app's deployment must pass it:\n%s", raw)
+	}
+}
