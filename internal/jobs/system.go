@@ -1,0 +1,128 @@
+package jobs
+
+import (
+	"errors"
+	"fmt"
+	"path"
+	"strings"
+
+	"github.com/Watthachai/fitt-coderunner/internal/buildstep"
+)
+
+// A customer system is several FITT Builder projects (modules B-01, B-02, …)
+// built into ONE repo, the first module's. The API queues every system request
+// on that base project (internal/api/system.go); here the job decides what it
+// is when it runs, because only then is it known whether the base has built:
+//
+//   - B-01's first build: a normal build (reset, zip, harness) that lays the
+//     app out as a system from the start.
+//   - any module once the base has built — B-01 re-sent included: an edit of
+//     the system repo, the module's prototype under incoming/<code>/. A normal
+//     build here would reset the work dir and force-push, and every other
+//     module would be gone.
+//   - a later module before B-01 ever built: refused.
+//
+// How the layout looks is fitt-build's references/system-modules.md.
+
+// systemModeName is the payload mode the API gives a system request.
+const systemModeName = "system_module"
+
+// systemReference is the fitt-build reference holding the layout rules.
+const systemReference = "references/system-modules.md"
+
+type systemModule struct {
+	Code      string `json:"code"`
+	Name      string `json:"name"`
+	ProjectID string `json:"project_id"`
+}
+
+// systemPayload is the ingest's system block as the job reads it.
+type systemPayload struct {
+	ID            string         `json:"id"`
+	Name          string         `json:"name"`
+	Module        systemModule   `json:"module"`
+	BaseProjectID string         `json:"base_project_id"`
+	Modules       []systemModule `json:"modules"`
+}
+
+// isBase reports whether the request's module is the system's first one.
+func (s *systemPayload) isBase() bool {
+	for _, m := range s.Modules {
+		if m.ProjectID == s.BaseProjectID {
+			return m.Code == s.Module.Code
+		}
+	}
+	return false
+}
+
+// incomingDir is where a module's prototype waits in the system repo's work dir.
+func incomingDir(code string) string {
+	return "incoming/" + strings.ToLower(code)
+}
+
+// systemPlan turns a parsed system job into the build it runs as. everBuilt
+// says whether the job's project — the base — has a successful build.
+func systemPlan(spec payloadSpec, everBuilt bool) (payloadSpec, error) {
+	sys := spec.System
+	if sys == nil {
+		return spec, nil
+	}
+	if !everBuilt {
+		if !sys.isBase() {
+			return spec, fmt.Errorf("ระบบ %s ยังไม่มี B-01 ที่ build สำเร็จ — ส่ง B-01 ให้สำเร็จก่อน แล้วส่งโมดูล %s ใหม่", sys.Name, sys.Module.Code)
+		}
+		return spec, nil // B-01's first build: harnessPrompt adds the layout
+	}
+	if len(spec.Files) != 1 {
+		return spec, errors.New("the module's prototype zip did not arrive; nothing to add to the system")
+	}
+	dir := incomingDir(sys.Module.Code)
+	zip := path.Join(dir, path.Base(spec.Files[0].Path))
+	out := spec
+	out.Mode = "edit"
+	out.Files = []buildstep.FileEntry{{Path: zip, Content: spec.Files[0].Content}}
+	out.Change = moduleChange(sys, zip)
+	out.Prompt = out.Change
+	return out, nil
+}
+
+// menu lists the system's modules in order, one per line, marking one.
+func menu(sys *systemPayload, mark string) string {
+	var b strings.Builder
+	for _, m := range sys.Modules {
+		b.WriteString("- " + m.Code + " " + m.Name)
+		if m.ProjectID == sys.BaseProjectID {
+			b.WriteString(" (the first module: the system's look)")
+		}
+		if m.Code == sys.Module.Code && mark != "" {
+			b.WriteString(" " + mark)
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+// moduleChange is the edit instruction that adds or updates one module. It is
+// one item to CRN's item split: no line starts with a number.
+func moduleChange(sys *systemPayload, zip string) string {
+	code := sys.Module.Code
+	return "เพิ่มหรืออัปเดตโมดูล " + code + " " + sys.Module.Name + " ในระบบ " + sys.Name + "\n\n" +
+		"This repository is the one app of the customer system \"" + sys.Name + "\". Its modules, in menu order:\n" +
+		menu(sys, "← this request") + "\n" +
+		"Module " + code + "'s FITT Builder prototype is the zip at " + zip + ". Extract it in that folder, read its docs/BRD.md and docs/PRD.md, " +
+		"and put the module in the system as the fitt-build skill's " + systemReference + " describes:\n" +
+		"- If the repository is not in the system layout yet (one app, no module menu), convert it first without changing any existing screen, route, table, account or migration: the existing app becomes module B-01.\n" +
+		"- If module " + code + " is already in the system, update it to match the prototype: change only what differs, keep its data and migration history.\n" +
+		"- Otherwise add module " + code + " with its own route segment, folder and tables, and give it its entry in the module menu (A-01) and in users and rights (A-02).\n" +
+		"- Leave every other module's screens, routes and tables as they are.\n" +
+		"- Delete " + path.Dir(zip) + " when the module is in place; CRN removes incoming/ before it commits in any case.\n"
+}
+
+// systemLayoutNote is what B-01's first build adds to the harness prompt.
+func systemLayoutNote(sys *systemPayload) string {
+	return "\n\nSYSTEM: this app is module " + sys.Module.Code + " \"" + sys.Module.Name + "\" of the customer system \"" + sys.Name + "\", whose modules, in menu order, are:\n" +
+		menu(sys, "← this build") +
+		"Build it in the system layout from the start, as the fitt-build skill's " + systemReference + " describes: " +
+		"the module menu (A-01) as the home page, users and rights per module (A-02), and this prototype as module " + sys.Module.Code + ". " +
+		"Only this module's screens are built now; the menu lists the modules the app contains, and later builds add the others."
+}

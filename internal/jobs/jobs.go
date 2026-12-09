@@ -2509,15 +2509,19 @@ func (m *manager) injectSkills(ctx context.Context, workDir string) error {
 // FITT Builder export, embedding the briefs. When no brief is present it falls
 // back to the parsed legacy/edit-request prompt so the run is never empty.
 func harnessPrompt(spec payloadSpec) string {
+	system := ""
+	if spec.System != nil {
+		system = systemLayoutNote(spec.System)
+	}
 	if spec.Idea == "" && spec.BRD == "" && spec.PRD == "" {
-		return "Use the fitt-build skill and its delivery checks.\n\n" + spec.Prompt
+		return "Use the fitt-build skill and its delivery checks.\n\n" + spec.Prompt + system
 	}
 	return fmt.Sprintf(
 		"You are in a fresh project directory containing a FITT Builder export "+
 			"(a zip). Use the fitt-build skill to extract it and set it up as a "+
 			"clean, runnable project that reproduces the prototype. Product briefs "+
-			"follow:\n\nIDEA:\n%s\n\nBRD:\n%s\n\nPRD:\n%s",
-		spec.Idea, spec.BRD, spec.PRD,
+			"follow:\n\nIDEA:\n%s\n\nBRD:\n%s\n\nPRD:\n%s%s",
+		spec.Idea, spec.BRD, spec.PRD, system,
 	)
 }
 
@@ -2601,6 +2605,9 @@ type payloadSpec struct {
 	FeedbackWidget *bool
 	// Attachments are the pictures an edit request carried, without their bytes.
 	Attachments []domain.Attachment
+	// System is the customer system this build is a module of (system.go); nil
+	// for a project that builds on its own. systemPlan turns it into the build.
+	System *systemPayload
 }
 
 // ingestPayload mirrors the FBD -> CRN ingest body (api.ingestBody). Only the
@@ -2630,6 +2637,8 @@ type ingestPayload struct {
 	// Attachments name the pictures an edit request carried; the pictures themselves are
 	// in the job's folder (attachments.go).
 	Attachments []domain.Attachment `json:"attachments"`
+	// System is the customer system block of a "system_module" job (system.go).
+	System *systemPayload `json:"system"`
 }
 
 // zipDialAllowed reports whether downloadZip may connect to a resolved dial
@@ -2724,6 +2733,9 @@ func parsePayload(payload json.RawMessage, logger *slog.Logger) payloadSpec {
 	spec.Idea = p.Idea
 	spec.BRD = p.BRD
 	spec.PRD = p.PRD
+	if p.Mode == systemModeName {
+		spec.System = p.System
+	}
 
 	// Edit build: no zip to materialize and no harness prompt — the repo already
 	// exists on disk (cloned/pulled by runJob) and Change is the edit instruction.
