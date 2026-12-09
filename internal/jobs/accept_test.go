@@ -308,7 +308,7 @@ type pipelineOpts struct {
 	payload func(fields map[string]any)
 	// builtBefore says the project has a successful build in its history.
 	builtBefore bool
-	agent    func(agentRun) // when set, the build runs this as its agent
+	agent       func(agentRun) // when set, the build runs this as its agent
 	// reviewMin is the item count from which a second agent reviews the items; zero: never.
 	reviewMin int
 	receipt   func(r map[string]any) // changes the passing receipt
