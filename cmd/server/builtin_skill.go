@@ -73,6 +73,9 @@ var assetScheduler string
 //go:embed skillassets/scripts/verify-delivery.mjs
 var deliveryVerifier string
 
+//go:embed skillassets/references/system-modules.md
+var refSystemModules string
+
 var builtinSkillFiles = map[string]string{
 	"references/auth-and-bootstrap.md": refAuthBootstrap,
 	"references/delivery-checks.md":    refDeliveryChecks,
@@ -86,6 +89,7 @@ var builtinSkillFiles = map[string]string{
 	"references/nextjs-conversion.md":  refNextjsConversion,
 	"references/prisma-setup.md":       refPrismaSetup,
 	"references/test-cases.md":         refTestCases,
+	"references/system-modules.md":     refSystemModules,
 	"assets/Dockerfile":                assetDockerfile,
 	"assets/.dockerignore":             assetDockerignore,
 }

@@ -93,3 +93,23 @@ func TestBuiltinSkillReferencesAreShipped(t *testing.T) {
 		}
 	}
 }
+
+// TestBuiltinSkillShipsTheSystemLayout: a system build's prompt and a module
+// edit's instruction (internal/jobs/system.go) both tell the agent to follow
+// references/system-modules.md. The skill has to carry it, list it, and say the
+// rules those prompts lean on.
+func TestBuiltinSkillShipsTheSystemLayout(t *testing.T) {
+	const rel = "references/system-modules.md"
+	body, ok := builtinSkillFiles[rel]
+	if !ok || strings.TrimSpace(body) == "" {
+		t.Fatalf("%s is not shipped with fitt-build", rel)
+	}
+	if !strings.Contains(builtinSkillBody, "`"+rel+"`") {
+		t.Errorf("SKILL.md does not list %s under Read what applies", rel)
+	}
+	for _, rule := range []string{"A-01", "A-02", "incoming/", "b02_", "modules/<code>/", "view, add, edit, delete", "BUILD_NOTES"} {
+		if !strings.Contains(body, rule) {
+			t.Errorf("%s does not cover %q", rel, rule)
+		}
+	}
+}

@@ -60,9 +60,29 @@ Content-Type: application/json
   "zip_base64": "<base64 ของ zip>",               // (ก) แนบ inline
   "zip_uri": "http://172.168.1.167:8080/…zip",     // (ข) หรือให้ CRN โหลดเอง (LAN OK · ≤26MB · timeout 60s)
   "zip_bytes": 12345,         // metadata (CRN ยังไม่ verify)
-  "file_count": 8
+  "file_count": 8,
+  "system": { … }             // (ไม่บังคับ) โปรเจกต์นี้เป็นโมดูลของระบบลูกค้า — ดู "ระบบลูกค้า" ด้านล่าง
 }
 ```
+
+### ระบบลูกค้า (`system`) — หลายโปรเจกต์ FITT Builder เป็น app เดียว
+ลูกค้าหนึ่งรายมีระบบเดียว (repo เดียว · app เดียว) แต่ละโปรเจกต์ FITT Builder เป็นโมดูลรหัส `B-01`, `B-02`, … ตามลำดับที่เข้าระบบ FITT Builder ส่ง block นี้มากับทุกโมดูลของระบบ:
+```jsonc
+"system": {
+  "id": "<system uuid>", "name": "ระบบโรงงานตัวอย่าง",
+  "module": { "code": "B-02", "name": "สูตรการผลิต" },          // โปรเจกต์ที่ส่งมา (ไม่มี project_id — คือ project_id ของ request)
+  "base_project_id": "<project_id ของ B-01>",
+  "modules": [                                                   // เมนูทั้งระบบ เรียงตามรหัส
+    { "code": "B-01", "name": "บุคคลและเงินเดือน", "project_id": "<uuid>" },
+    { "code": "B-02", "name": "สูตรการผลิต", "project_id": "<uuid>" }
+  ]
+}
+```
+- ตรวจ: รหัส `B-\d\d` ไม่ซ้ำ · `base_project_id` เป็น uuid และอยู่ใน `modules` · โปรเจกต์ที่ส่งอยู่ใน `modules` ด้วยรหัสของมัน — ไม่ผ่าน = `400`
+- **ทุกโมดูลเข้าคิวของ B-01** (repo, branch, เลข build ของ B-01) จึง build ทีละโมดูลตามลำดับที่ส่ง · response `202` คืน `project_id` = B-01 และมี `"module": "B-02"`
+- ตอน job รัน CRN เลือกเอง: B-01 ที่ยังไม่เคย build สำเร็จ = build ใหม่ในโครงระบบ (เมนูโมดูล A-01, สิทธิ์รายโมดูล A-02) · ถ้า B-01 เคย build สำเร็จแล้ว ทุกโมดูล (รวม B-01 ที่ส่งซ้ำ) = edit repo ระบบ: เพิ่มหรืออัปเดตเฉพาะโมดูลนั้น โมดูลอื่นไม่ถูกแตะ ไม่มี reset/force push · โมดูลอื่นที่ส่งมาก่อน B-01 build สำเร็จ = job fail พร้อมเหตุผล
+- B-02+ ที่ CRN ยังไม่รู้จัก B-01 = `409 "ต้องส่ง B-01 ของระบบ … ไป Code Runner ก่อน แล้วจึงส่งโมดูลนี้"` · B-01 อยู่คนละ org = `409`
+- กติกาโครง app ของระบบอยู่ใน fitt-build `references/system-modules.md`
 > **zip_uri (security):** โหลดเฉพาะ `http`/`https`, **ไม่ตาม redirect**, และ **บล็อก** loopback (`127.0.0.1`) + link-local (`169.254.*` เช่น cloud-metadata) — ส่วน LAN/private (`192.168.*`, `10.*`, `172.16–31.*`) และ public **อนุญาต**. เกิน 26MB = error (ไม่ตัดเงียบ).
 
 ### Response — สำเร็จ `202 Accepted`
@@ -84,7 +104,8 @@ Content-Type: application/json
 ### Error codes (ที่มีจริง)
 | โค้ด | เมื่อ |
 |---|---|
-| `400` | JSON พัง / UUID ผิด / **มีฟิลด์ที่ไม่รู้จัก** |
+| `400` | JSON พัง / UUID ผิด / **มีฟิลด์ที่ไม่รู้จัก** / `system` ไม่ถูกต้อง |
+| `409` | `system`: ยังไม่เคยส่ง B-01 ของระบบ หรือ B-01 อยู่คนละ org |
 
 > **ยังไม่มี:** `403 org_mismatch` (token ยังไม่ผูกกับ org), `413 zip_too_large` (ไม่จำกัดขนาด), `422 invalid_payload` (ใช้ `400` แทน), และ `200 duplicate` (ไม่มี dedupe)
 
