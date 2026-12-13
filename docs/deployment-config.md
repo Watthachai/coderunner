@@ -21,7 +21,7 @@
   └─(B) ยิง HTTP callback → CRN_FTC_DV_CALLBACK_URL   ◄── "ยิงกลับ FITTCORE"
            (+ CRN_FTC_DV_CALLBACK_TOKEN)  best-effort: ต่อไม่ติด = log แล้วปล่อย
 
-[Dashboard :3001] → derive backend = <browser-host>:8080 เอง (ไม่ต้อง config)
+[Dashboard :3000, launchd com.fitt.crn-dashboard: next start, `make dashboard-install`] → derive backend = <browser-host>:8080 เอง (ไม่ต้อง config; บน Mac mini ตอนนี้ frontend/.env.local ตั้ง NEXT_PUBLIC_CRN_API=http://172.168.1.171:8080)
 ```
 
 **รับผล build มี 2 ทาง (ใช้คู่กันได้):** (A) อ่าน `build_events` จาก DB กลาง = แหล่งความจริงเสมอ · (B) HTTP callback = ตัวเสริม เปิดเมื่อ set `CRN_FTC_DV_CALLBACK_URL`
@@ -34,7 +34,7 @@
 |---|---|---|---|
 | `172.168.1.175` | **M1** (MacBook) | dev — checkout ของ CRN/FBD | `ipconfig getifaddr en0` |
 | `172.168.1.168` | **M5** (MacBook) | dev — มีแค่ `fitt-builder-v2` | ping ตอบ · `:3000` ยังไม่ได้รัน |
-| `172.168.1.171` | **macagents** (Mac mini) | **CRN ตัวจริง** `:8080` · dashboard `:3001` · Postgres `:5433` · PostgREST `:3010` · Mongo `:27017` | `/healthz` คืน `{"build":{"revision":…},"status":"ok"}` |
+| `172.168.1.171` | **macagents** (Mac mini) | **CRN ตัวจริง** `:8080` · dashboard `:3000` (launchd) · Postgres `:5433` · PostgREST `:3010` · Mongo `:27017` | `/healthz` คืน `{"build":{"revision":…},"status":"ok"}` |
 | `172.168.1.167` | FITTCORE **Gateway** | `:8080` | `/healthz` คืน `{"requestId":…,"code":200,"success":true}` |
 | `172.168.1.247` | FTC DV / FITTCORE | `:3101` | ตอบ HTTP 200 |
 | `172.168.1.234` | GitLab registry | `:5050/fitt/demos` | tag ของ image ที่ push |

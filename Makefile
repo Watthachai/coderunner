@@ -7,7 +7,7 @@ MIGRATIONS_DIR ?= migrations
 # Port the backend listens on (matches CRN_LISTEN_ADDR's default :8080).
 PORT ?= 8080
 
-.PHONY: help build run stop restart agent-install agent-stop deploy vet tidy test migrate migrate-baseline db-up db-down fmt frontend-dev
+.PHONY: help build run stop restart agent-install agent-stop dashboard-install deploy vet tidy test migrate migrate-baseline db-up db-down fmt frontend-dev
 
 help: ## Show this help.
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -99,5 +99,8 @@ migrate-baseline: ## Record migrations <= BASELINE_UPTO as applied WITHOUT runni
 		echo "baseline $$v"; \
 	done
 
-frontend-dev: ## Run the Next.js dashboard dev server.
+dashboard-install: ## (build machine) Build the dashboard and hand it to launchd: next start on :3000, at login and after a crash.
+	@zsh deploy/macmini/install-dashboard.sh
+
+frontend-dev: ## Run the Next.js dashboard dev server (development only; the build machine runs dashboard-install).
 	cd frontend && npm install && npm run dev

@@ -2,6 +2,8 @@
 label=com.fitt.crn-server
 domain="gui/$(id -u)"
 port="${PORT:-8080}"
+dashboard_label=com.fitt.crn-dashboard
+dashboard_port="${DASHBOARD_PORT:-3000}"
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 # A restart fails whatever is building, so refuse while anything runs or waits.
@@ -33,5 +35,26 @@ wait_healthy() {
 		if curl -fsS -m 2 "localhost:$port/healthz"; then echo; return 0; fi
 	done
 	echo "CRN did not answer /healthz; see ~/crn.log and ~/crn-launchd.log" >&2
+	return 1
+}
+
+# The dashboard serves a production build of frontend/ (crn-dashboard.sh). Its packages
+# are installed again only when the lockfile changed since they were.
+build_dashboard() {
+	(
+		cd "$repo/frontend"
+		if [ ! -d node_modules ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then
+			npm ci --no-audit --no-fund
+		fi
+		npm run build
+	)
+}
+
+wait_dashboard() {
+	for _ in {1..30}; do
+		sleep 1
+		if curl -fsS -m 2 -o /dev/null "localhost:$dashboard_port/"; then return 0; fi
+	done
+	echo "the dashboard did not answer on :$dashboard_port; see ~/crn-dashboard.log" >&2
 	return 1
 }

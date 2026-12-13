@@ -9,7 +9,7 @@
 | | |
 |---|---|
 | CRN backend | `172.168.1.171:8080` (Mac mini, user `macagents`, arm64) |
-| dashboard | `:3001` · Postgres `:5433` · PostgREST `:3010` · Mongo `:27017` |
+| dashboard | `:3000` (launchd com.fitt.crn-dashboard) · Postgres `:5433` · PostgREST `:3010` · Mongo `:27017` |
 | registry | `172.168.1.234:5050/fitt/demos` |
 | FTC DV / FITTCORE | `172.168.1.247:3101` · gateway ที่ FBD ชี้ไป: `172.168.1.167:8080` |
 | commit ที่ deploy | source ตามที่ pull ล่าสุด · **binary ที่รันอยู่คือ `e63014c`** (31 ส.ค. 17:02) ยังไม่ได้ compile ใหม่ — เช็คด้วย `/healthz` เสมอ อย่าเดาจากวันที่ commit |
