@@ -114,7 +114,7 @@ func run() error {
 			names = append(names, n)
 		}
 		sort.Strings(names)
-		logger.Info("stats-only tokens read GET /internal/stats/today and nothing else", "names", names)
+		logger.Info("stats-only tokens read GET /internal/stats/today and /internal/stats/history and nothing else", "names", names)
 	}
 	if len(cfg.InternalOpenIPs) > 0 {
 		logger.Info("/internal/* takes requests without a token from these addresses", "ips", cfg.InternalOpenIPs)

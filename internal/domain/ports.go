@@ -158,6 +158,12 @@ type Store interface {
 	// finished in it, build seconds and cost, its newest finished builds, and
 	// what is building or queued now. Date, TZ and GeneratedAt are the caller's.
 	StatsToday(ctx context.Context, from, to time.Time) (*StatsToday, error)
+	// StatsHistory is the build figures up to `to`: totals for all time and for
+	// [monthFrom, to), one period per 24 hours from daysFrom to `to` (oldest first,
+	// zeros where nothing finished), when the first build was queued, and the
+	// newest finished builds. Dates, Totals.Today, TZ and GeneratedAt are the
+	// caller's.
+	StatsHistory(ctx context.Context, monthFrom, daysFrom, to time.Time) (*StatsHistory, error)
 
 	// --- Build traces (durable per-build state history) ---
 	// SaveJobTrace snapshots one build's normalized event stream + derived

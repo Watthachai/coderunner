@@ -101,7 +101,7 @@ type server struct {
 	// peerAddr saw the connection come from.
 	internalOpenIPs map[netip.Addr]bool
 	// statsTokens are bearer tokens that read GET /internal/stats/today and
-	// nothing else, name -> SHA-256 hex (WithStatsTokens).
+	// /internal/stats/history and nothing else, name -> SHA-256 hex (WithStatsTokens).
 	statsTokens map[string]string
 	// ftcdvOrgs are the orgs whose builds report to FTC DV (WithFTCDVOrgs). A build
 	// the operator starts in one of them reports nothing (ftcdv.go).
@@ -182,9 +182,11 @@ func NewServer(logger *slog.Logger, store domain.Store, jm domain.JobManager, gi
 	// in-flight builds, the queue, all projects, and a recent activity feed.
 	r.Get("/internal/dashboard", s.handleDashboard)
 
-	// Today's build figures for a small display (stats.go). Besides the
-	// /internal tokens, the stats-only tokens read this and nothing else.
+	// Build figures for a small display (stats.go): today, and the history.
+	// Besides the /internal tokens, the stats-only tokens read these and nothing
+	// else.
 	r.Get(statsTodayPath, s.handleStatsToday)
+	r.Get(statsHistoryPath, s.handleStatsHistory)
 
 	// No-auth build traces (durable per-build state history). The live WS stream
 	// is discarded when a build ends; these read the persisted snapshot so the
@@ -362,9 +364,9 @@ func (s *server) internalAuth(next http.Handler) http.Handler {
 					return
 				}
 			}
-			// A stats-only token, in the Authorization header, reads today's
-			// stats and is refused on every other route and method.
-			if ok && r.Method == http.MethodGet && r.URL.Path == statsTodayPath {
+			// A stats-only token, in the Authorization header, reads the stats
+			// routes and is refused on every other route and method.
+			if ok && r.Method == http.MethodGet && isStatsPath(r.URL.Path) {
 				for _, want := range s.statsTokens {
 					if subtle.ConstantTimeCompare(got, []byte(want)) == 1 {
 						next.ServeHTTP(w, r)

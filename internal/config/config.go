@@ -125,7 +125,7 @@ type Config struct {
 	InternalTokenHashes map[string]string
 
 	// StatsTokenHashes are bearer tokens that read GET /internal/stats/today and
-	// nothing else (a desk display), each by its SHA-256 hex (name -> hash). Set
+	// /internal/stats/history and nothing else (a desk display), each by its SHA-256 hex (name -> hash). Set
 	// as CRN_STATS_TOKEN_SHA256="display=<sha256>"; a malformed entry stops startup.
 	StatsTokenHashes map[string]string
 
