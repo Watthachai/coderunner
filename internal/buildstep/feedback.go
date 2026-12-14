@@ -494,6 +494,11 @@ const ASSIST_DOCUMENTS = [
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 ];
 const ASSIST_FILE_MAX = 10 * 1024 * 1024;
+const ASSIST_EXTENSIONS«: Record<string, string>» = {
+  "application/pdf": ".pdf",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+};
 // What an AI answers to a body it will not take, such as one with pictures.
 const ASSIST_REFUSED = [400, 413, 415, 422];
 
@@ -526,6 +531,16 @@ function assistSystem(context«: AssistContext», unseen«: string[]»)«: strin
       ". Do not guess what is in them: ask the customer to write in the chat what you need from them.");
   }
   return lines.join("\n");
+}
+
+// assistFileName is the name a document goes to the AI under: the last part of the name
+// the browser sent, without control characters or leading dots, ending in its type's
+// extension. The name as sent goes only in the text beside it.
+function assistFileName(f«: AssistFile»)«: string» {
+  const ext = ASSIST_EXTENSIONS[f.type] || "";
+  const base = (f.name.split(/[\\/]/).pop() || "").replace(/[\x00-\x1f\x7f]/g, "").replace(/^\.+/, "").trim().slice(0, 120);
+  const name = base || "file" + ext;
+  return name.toLowerCase().endsWith(ext) ? name : name + ext;
 }
 
 function assistObject(s«: string»)«: Record<string, unknown> | null» {
@@ -586,6 +601,8 @@ async function assistChat(url«: string», model«: string», messages«: Assist
   }
   const headers«: Record<string, string>» = { "content-type": "application/json", accept: "application/json" };
   if (process.env.FITT_FEEDBACK_AI_KEY) headers.authorization = "Bearer " + process.env.FITT_FEEDBACK_AI_KEY;
+  // One budget for every try: asking again never makes the customer wait longer.
+  const signal = AbortSignal.timeout(ASSIST_TIMEOUT_MS);
   const post = async (sending«: AssistFile[]»)«: Promise<Response | null>» => {
     const last = turns[turns.length - 1];
     const sent«: ChatTurn[]» = turns.slice(0, -1);
@@ -596,7 +613,7 @@ async function assistChat(url«: string», model«: string», messages«: Assist
         parts.push({ type: "text", text: "file: " + f.name });
         parts.push(ASSIST_PICTURES.includes(f.type)
           ? { type: "image_url", image_url: { url: data } }
-          : { type: "file", file: { filename: f.name, file_data: data } });
+          : { type: "file", file: { filename: assistFileName(f), file_data: data } });
       }
       sent.push({ role: "user", content: parts });
     } else {
@@ -609,7 +626,7 @@ async function assistChat(url«: string», model«: string», messages«: Assist
         headers,
         body: JSON.stringify({ model, messages: [{ role: "system", content: assistSystem(context, unseen) }, ...sent], stream: false }),
         redirect: "manual",
-        signal: AbortSignal.timeout(ASSIST_TIMEOUT_MS),
+        signal,
       });
     } catch {
       return null;
@@ -620,7 +637,7 @@ async function assistChat(url«: string», model«: string», messages«: Assist
   let sending = tries[0];
   let res = await post(sending);
   for (const next of tries.slice(1)) {
-    if (!res || !ASSIST_REFUSED.includes(res.status)) break;
+    if (!res || !ASSIST_REFUSED.includes(res.status) || signal.aborted) break;
     logAssist({ status: res.status, files: sending.length, again: next.length });
     await res.body?.cancel();
     sending = next;

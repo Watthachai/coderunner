@@ -386,3 +386,33 @@ func TestTheChatSaysWhatADocumentSendsAndNeverWhoseAIItIs(t *testing.T) {
 		}
 	}
 }
+
+// A document's filename for the proxy is a plain file name with the extension of its
+// type: whatever the browser sent as its name, the proxy never gets a path, a control
+// character or a hidden name. The name as sent stays in the text beside it.
+func TestAssistGivesTheProxyPlainFileNames(t *testing.T) {
+	ai := newFakeChat(t)
+	file := func(name, typ, data string) string {
+		return `{"name":"` + name + `","type":"` + typ + `","data":"` + data + `"}`
+	}
+	body := `{"messages":[{"role":"user","text":"ตามไฟล์"}],"files":[` +
+		file(`../../ลับ/สเปก`, "application/pdf", pdfData) + `,` +
+		file(`a\u0007b\\c.DOCX`, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", xlsxData) + `,` +
+		file(`.ซ่อน.xlsx`, xlsxType, xlsxData) + `,` +
+		file(`..`, "application/pdf", pdfData) + `]}`
+	got := runStepsEnv(t, ticketRoute(t), chatEnv(ai), assistStep(body))
+	if got[0].Status != 200 {
+		t.Fatalf("got %d %s", got[0].Status, got[0].Body)
+	}
+	texts, _, docs := sentParts(t, ai, 0)
+	var names []string
+	for _, d := range docs {
+		names = append(names, d[:strings.Index(d, "=")])
+	}
+	if strings.Join(names, "|") != "สเปก.pdf|c.DOCX|ซ่อน.xlsx|file.pdf" {
+		t.Errorf("filenames: %q", names)
+	}
+	if !strings.Contains(strings.Join(texts, "\n"), "file: ../../ลับ/สเปก") {
+		t.Errorf("the name as sent is not in the text: %q", texts)
+	}
+}
