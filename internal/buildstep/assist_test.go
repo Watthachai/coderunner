@@ -406,3 +406,26 @@ func TestTheTicketWindowSaysWhoSentEachTicket(t *testing.T) {
 		}
 	}
 }
+
+// DV, 14 Dec 2026: fittcore's "รอส่ง" will list every tester's drafts of the app, not
+// only the user's own. Each row says whose draft it is; only the user's own has a
+// checkbox, someone else's reads "ร่างของ <ชื่อ> — ผู้เขียนต้องกดส่งเอง"; "เลือกทั้งหมด"
+// and the send take only the user's own; the 📋 badge counts only what the user can
+// send. A draft without sender_is_me (a customer site's fittcore) is the user's, as
+// before. fittcore refuses someone else's draft anyway (not_found): this is the page
+// saying so before the press.
+func TestTheWaitingTabSendsOnlyTheUsersOwnDrafts(t *testing.T) {
+	for _, want := range []string{
+		`function mineToSend(f) { return f.sender_is_me !== false; }`,
+		`function picked() { return waiting().filter(function (f) { return mineToSend(f) && tk.sel[f.id]; }).map(function (f) { return f.id; }); }`,
+		`searched(waiting()).filter(mineToSend).forEach(function (f) { tk.sel[f.id] = el.checked; });`,
+		`var n = ready ? waiting().filter(mineToSend).length : 0;`,
+		`ร่างของ " + esc(senderOf(f)) + " — ผู้เขียนต้องกดส่งเอง</span>"`,
+		`"<span class='tby'>โดย " + esc(who) + "</span>"`,
+		`(canSend && mine ? "<label class='tpick'>`,
+	} {
+		if !strings.Contains(feedbackWidgetJS, want) {
+			t.Errorf("the widget lacks %s", want)
+		}
+	}
+}

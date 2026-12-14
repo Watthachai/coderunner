@@ -523,6 +523,8 @@
     ".ttag.high{background:#ffecec;color:#c92a2a}.ttag.med{background:#e8f6fe;color:#0b7fb5}" +
     ".tpath{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#2f7a00}" +
     ".ttxt{font-size:13px;line-height:1.55;overflow-wrap:anywhere}.tpins{font-size:11px;color:#6f6f6f}" +
+    ".tby{display:block;margin-top:4px;font-size:11px;color:#6f6f6f;overflow-wrap:anywhere}" +
+    ".tk.ro{background:#fafafa}.tro{display:block;margin-top:4px;font-size:11px;color:#8a5a00;overflow-wrap:anywhere}" +
     ".tempty{text-align:center;padding:40px 12px;color:#6f6f6f;font-size:13px;line-height:1.6}" +
     ".tempty b{display:block;color:#3c3c3c;font-size:15px;margin-bottom:4px}.terr{color:#c92a2a}" +
     ".tflash{margin:0 0 12px;padding:10px 12px;border-radius:10px;background:rgba(88,204,2,.12);color:#2f7a00;font-weight:700;font-size:13px}" +
@@ -932,7 +934,11 @@
   }
   function inStage(kind) { return tk.items.filter(function (f) { return stage(f) === kind; }); }
   function hint(f) { return typeof f.status === "string" && Object.prototype.hasOwnProperty.call(THINT, f.status) ? THINT[f.status] : ""; }
-  function picked() { return waiting().filter(function (f) { return tk.sel[f.id]; }).map(function (f) { return f.id; }); }
+  // mineToSend: the user may send this draft. DV's fittcore lists every tester's drafts
+  // (14 Dec 2026) and sends only the writer's own (someone else's comes back not_found);
+  // a draft without sender_is_me (a customer site's fittcore) is the user's, as before.
+  function mineToSend(f) { return f.sender_is_me !== false; }
+  function picked() { return waiting().filter(function (f) { return mineToSend(f) && tk.sel[f.id]; }).map(function (f) { return f.id; }); }
   function when(iso) {
     var d = new Date(iso);
     if (!iso || isNaN(d.getTime())) return "";
@@ -1005,7 +1011,8 @@
   function renderTickets() {
     if (!TICKETS) return;
     var ready = tk.view === "ready";
-    var n = ready ? waiting().length : 0;
+    // The 📋 badge is what the user can send; the tab counts every draft it lists.
+    var n = ready ? waiting().filter(mineToSend).length : 0;
     tbadge.textContent = String(n);
     tbadge.hidden = n === 0;
     if (tscrim.hidden) return;
@@ -1018,7 +1025,7 @@
       b.setAttribute("aria-selected", current ? "true" : "false");
       b.disabled = !ready;
     });
-    root.querySelector(".tn-new").textContent = ready ? String(n) : "";
+    root.querySelector(".tn-new").textContent = ready ? String(waiting().length) : "";
     root.querySelector(".tn-sent").textContent = ready ? String(others().length) : "";
     root.querySelector(".tn-doing").textContent = ready ? String(inStage("doing").length) : "";
     root.querySelector(".tn-done").textContent = ready ? String(inStage("done").length) : "";
@@ -1090,25 +1097,34 @@
       return;
     }
     var canSend = mode() === "triage";
-    // "เลือกทั้งหมด" is every ticket the search shows.
-    var every = list.every(function (f) { return tk.sel[f.id]; });
-    if (canSend) {
+    // "เลือกทั้งหมด" is every draft of the user's that the search shows; someone else's
+    // draft is theirs to send (DV, 14 Dec 2026).
+    var own = list.filter(mineToSend);
+    var every = own.length > 0 && own.every(function (f) { return tk.sel[f.id]; });
+    if (canSend && own.length) {
       h += "<div class='tlisthead'><label class='tselall'><input type='checkbox' data-all" + (every ? " checked" : "") +
-        "> เลือกทั้งหมด</label><span>เขียนไว้แล้ว ยังไม่ได้ส่งไปฐานกลาง</span></div>";
+        "> " + (own.length < list.length ? "เลือกของฉันทั้งหมด" : "เลือกทั้งหมด") + "</label><span>เขียนไว้แล้ว ยังไม่ได้ส่งไปฐานกลาง</span></div>";
     }
     h += "<ul class='tlist'>";
     list.forEach(function (f) {
-      var on = !!tk.sel[f.id];
-      var body = "<span class='tmain'><span class='tmeta'>" + meta(f) + pill(f) + "</span><span class='ttxt'>" + esc(text(f)) + "</span></span>";
-      h += "<li class='tk" + (on ? " on" : "") + "'>" +
-        (canSend ? "<label class='tpick'><input type='checkbox' data-pick='" + escq(f.id) + "'" + (on ? " checked" : "") + ">" + body + "</label>" : body) +
+      var mine = mineToSend(f);
+      var on = mine && !!tk.sel[f.id];
+      // Whose draft it is, on every row fittcore names a sender: the user's own as
+      // "โดย <name> (คุณ)", someone else's as "ร่างของ <name> — ผู้เขียนต้องกดส่งเอง".
+      var who = f.sender_is_me === true && typeof f.sender_name === "string" && f.sender_name.trim()
+        ? f.sender_name.trim().slice(0, 120) + " (คุณ)" : senderOf(f);
+      var body = "<span class='tmain'><span class='tmeta'>" + meta(f) + pill(f) + "</span><span class='ttxt'>" + esc(text(f)) + "</span>" +
+        (!mine ? "<span class='tro'>ร่างของ " + esc(senderOf(f)) + " — ผู้เขียนต้องกดส่งเอง</span>"
+          : who ? "<span class='tby'>โดย " + esc(who) + "</span>" : "") + "</span>";
+      h += "<li class='tk" + (on ? " on" : "") + (mine ? "" : " ro") + "'>" +
+        (canSend && mine ? "<label class='tpick'><input type='checkbox' data-pick='" + escq(f.id) + "'" + (on ? " checked" : "") + ">" + body + "</label>" : body) +
         "<div class='tunder'>" + imagesHTML(f) + "</div></li>";
     });
     tbody.innerHTML = h + "</ul>" + more();
-    if (!canSend) return;
+    if (!canSend || !own.length) return;
     var n = picked().length;
     tfoot.hidden = false;
-    tfoot.innerHTML = "<span class='tinfo'>เลือก " + n + " จาก " + all.length + " รายการ</span>" +
+    tfoot.innerHTML = "<span class='tinfo'>เลือก " + n + " จาก " + own.length + " รายการ" + (own.length < list.length ? "ของคุณ" : "") + "</span>" +
       "<button class='send tgo' data-act='ask'" + (n ? "" : " disabled") + ">ส่งไปฐานกลาง" + (n ? " (" + n + ")" : "") + "</button>";
   }
 
@@ -1341,7 +1357,7 @@
     tbody.addEventListener("change", function (e) {
       var el = e.target;
       if (el.hasAttribute("data-mine")) tk.mine = el.checked;
-      else if (el.hasAttribute("data-all")) searched(waiting()).forEach(function (f) { tk.sel[f.id] = el.checked; });
+      else if (el.hasAttribute("data-all")) searched(waiting()).filter(mineToSend).forEach(function (f) { tk.sel[f.id] = el.checked; });
       else if (el.getAttribute("data-pick")) tk.sel[el.getAttribute("data-pick")] = el.checked;
       else return;
       renderTickets();
