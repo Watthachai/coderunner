@@ -821,7 +821,7 @@ async function call(method«: string», path«: string», h«: Held | null», bo
     // The widget's own 404s are widget_not_enabled and the not_found of a ticket's
     // pictures. Any other is a fittcore without the widget API (DV's own answers every
     // path there 404 not_found, 23 Nov): not open, like widget_not_enabled.
-    if (code !== "not_found" || !/^\/tickets\/[^/]+\/images(\/|$)/.test(path)) {
+    if (code !== "not_found" || !/^\/tickets\/[^/]+\/images(\/|\?|$)/.test(path)) {
       closedUntil = Date.now() + CLOSED_FOR_MS;
       openUntil = 0;
       return null;
@@ -829,6 +829,22 @@ async function call(method«: string», path«: string», h«: Held | null», bo
     return new Response(text, { status: 404, headers: { "content-type": "application/json" } });
   }
   return res;
+}
+
+// OTHERS asks fittcore for every tester's drafts in "รอส่ง", and for their pictures
+// (DV, 14 Dec 2026; only the value 1, any other is 400). A fittcore older than the flag
+// answers it 400: the route asks once more without it, as the window always did, and
+// once that answers asks that fittcore without it from then on.
+const OTHERS = "include_others_held=1";
+let othersOff = false;
+async function callOthers(path«: string», h«: Held»)«: Promise<Response | null>» {
+  if (othersOff) return call("GET", path, h);
+  const res = await call("GET", path + (path.includes("?") ? "&" : "?") + OTHERS, h);
+  if (!res || res.status !== 400) return res;
+  await res.body?.cancel();
+  const again = await call("GET", path, h);
+  if (again && again.ok) othersOff = true;
+  return again;
 }
 
 // relay hands fittcore's JSON answer to the browser. A token fittcore no longer takes
@@ -923,18 +939,18 @@ export async function GET(request«: Request»)«: Promise<Response>» {
     const status = q.get("status") === "open" ? "open" : "all";
     const cursor = q.get("cursor") || "";
     if (cursor.length > 512) return json(400, { error: "invalid_request" });
-    const res = await call("GET", "/tickets?status=" + status + "&limit=50" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""), h);
+    const res = await callOthers("/tickets?status=" + status + "&limit=50" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""), h);
     return res ? relay(res, h) : notOpen();
   }
   const id = q.get("id") || "";
   if (!TICKET.test(id)) return json(400, { error: "invalid_request" });
   if (op === "images") {
-    const res = await call("GET", "/tickets/" + id + "/images", h);
+    const res = await callOthers("/tickets/" + id + "/images", h);
     return res ? relay(res, h) : notOpen();
   }
   const image = q.get("image") || "";
   if (!TICKET.test(image)) return json(400, { error: "invalid_request" });
-  const res = await call("GET", "/tickets/" + id + "/images/" + image, h);
+  const res = await callOthers("/tickets/" + id + "/images/" + image, h);
   if (!res) return notOpen();
   if (!res.ok) return relay(res, h);
   const type = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();

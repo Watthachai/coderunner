@@ -407,19 +407,20 @@ func TestTheTicketWindowSaysWhoSentEachTicket(t *testing.T) {
 	}
 }
 
-// DV, 14 Dec 2026: fittcore's "รอส่ง" will list every tester's drafts of the app, not
-// only the user's own. Each row says whose draft it is; only the user's own has a
-// checkbox, someone else's reads "ร่างของ <ชื่อ> — ผู้เขียนต้องกดส่งเอง"; "เลือกทั้งหมด"
-// and the send take only the user's own; the 📋 badge counts only what the user can
-// send. A draft without sender_is_me (a customer site's fittcore) is the user's, as
-// before. fittcore refuses someone else's draft anyway (not_found): this is the page
-// saying so before the press.
-func TestTheWaitingTabSendsOnlyTheUsersOwnDrafts(t *testing.T) {
+// DV, 14 Dec 2026: fittcore's "รอส่ง" lists every tester's drafts (the route asks with
+// include_others_held=1), and each ticket says can_send. Only a ticket with can_send
+// true has a checkbox and counts on "รอส่ง" and the 📋 badge; any other is read-only
+// with its writer's sender_name: "ร่างของ <ชื่อ> — ผู้เขียนต้องกดส่งเอง". "เลือกทั้งหมด"
+// and the send take only what can be sent. A ticket without can_send (a fittcore
+// older than it) goes by sender_is_me, and without that too it is the user's, as
+// before. fittcore refuses someone else's draft anyway (not_found).
+func TestTheWaitingTabSendsOnlyWhatTheUserCanSend(t *testing.T) {
 	for _, want := range []string{
-		`function mineToSend(f) { return f.sender_is_me !== false; }`,
-		`function picked() { return waiting().filter(function (f) { return mineToSend(f) && tk.sel[f.id]; }).map(function (f) { return f.id; }); }`,
-		`searched(waiting()).filter(mineToSend).forEach(function (f) { tk.sel[f.id] = el.checked; });`,
-		`var n = ready ? waiting().filter(mineToSend).length : 0;`,
+		`function sendable(f) { return typeof f.can_send === "boolean" ? f.can_send : f.sender_is_me !== false; }`,
+		`function picked() { return waiting().filter(function (f) { return sendable(f) && tk.sel[f.id]; }).map(function (f) { return f.id; }); }`,
+		`searched(waiting()).filter(sendable).forEach(function (f) { tk.sel[f.id] = el.checked; });`,
+		`var n = ready ? waiting().filter(sendable).length : 0;`,
+		`root.querySelector(".tn-new").textContent = ready ? String(n) : "";`,
 		`ร่างของ " + esc(senderOf(f)) + " — ผู้เขียนต้องกดส่งเอง</span>"`,
 		`"<span class='tby'>โดย " + esc(who) + "</span>"`,
 		`(canSend && mine ? "<label class='tpick'>`,
@@ -427,5 +428,8 @@ func TestTheWaitingTabSendsOnlyTheUsersOwnDrafts(t *testing.T) {
 		if !strings.Contains(feedbackWidgetJS, want) {
 			t.Errorf("the widget lacks %s", want)
 		}
+	}
+	if strings.Contains(feedbackWidgetJS, "mineToSend") {
+		t.Error("the widget still decides by sender_is_me alone")
 	}
 }

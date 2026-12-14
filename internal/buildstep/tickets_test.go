@@ -50,8 +50,11 @@ type fakeSite struct {
 	// it with a page instead.
 	noWidgetAPI  bool
 	htmlNotFound bool
-	polled       map[string]int
-	challenges   map[string]string // challenge id -> fittcore user id
+	// refusesOthersHeld is a fittcore older than DV's include_others_held (14 Dec
+	// 2026): it answers 400 to the flag. DV's own answers 400 to any value but 1.
+	refusesOthersHeld bool
+	polled            map[string]int
+	challenges        map[string]string // challenge id -> fittcore user id
 	// emails is the email the fittcore gives for a user: uid@aec.test unless set here,
 	// and none at all when set to "".
 	emails map[string]string
@@ -175,6 +178,10 @@ func newFakeSite(t *testing.T) *fakeSite {
 				return
 			}
 			answer(200, `{"access_token":"fsw_`+uid+`","token_type":"Bearer","expires_at":"2099-01-01T00:00:00Z","app":"fittbsa","approved_by":{"display_name":"สมชาย ใจดี"}}`)
+			return
+		}
+		if q := r.URL.Query(); q.Has("include_others_held") && (f.refusesOthersHeld || q.Get("include_others_held") != "1") {
+			answer(400, `{"error":"invalid_request"}`)
 			return
 		}
 		uid := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer fsw_")
@@ -362,7 +369,7 @@ func TestTicketWindowGivesTheTokenToTheServerNotTheBrowser(t *testing.T) {
 		if calls[2].target != "/api/site/widget/v1/auth/challenges/"+challengeID("u1")+"/token" || calls[2].body != `{"poll_secret":"secret-u1"}` {
 			t.Errorf("poll = %+v", calls[2])
 		}
-		if calls[3].target != "/api/site/widget/v1/tickets?status=all&limit=50" || calls[3].auth != "Bearer fsw_u1" || calls[3].user != "u1" {
+		if calls[3].target != "/api/site/widget/v1/tickets?status=all&limit=50&include_others_held=1" || calls[3].auth != "Bearer fsw_u1" || calls[3].user != "u1" {
 			t.Errorf("list = %+v", calls[3])
 		}
 		// No widget call carries an Origin; only the challenge carries the fittcore's own
@@ -1247,5 +1254,61 @@ func TestOnlyTheAppsOwnPagesMayPost(t *testing.T) {
 		if b[0].Status != 200 || b[1].Status >= 300 || b[2].Status != 200 {
 			t.Errorf("from %v: login %d %s, report %d %s, state %d %s", h, b[0].Status, b[0].Body, b[1].Status, b[1].Body, b[2].Status, b[2].Body)
 		}
+	}
+}
+
+// targets is what the route asked the fake fittcore, path and query, in order.
+func (f *fakeSite) targets(prefix string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, c := range f.calls {
+		if t := strings.TrimPrefix(c.target, "/api/site/widget/v1"); strings.HasPrefix(t, prefix) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// DV, 14 Dec 2026: "รอส่ง" lists every tester's drafts when the list asks with
+// include_others_held=1 (only 1; any other value is 400), and a ticket's pictures take
+// the same flag. The route asks with it for the list, a ticket's pictures and each
+// picture; the widget's own calls do not change.
+func TestTicketWindowAsksForEveryTestersDrafts(t *testing.T) {
+	route := ticketRoute(t)
+	site := newFakeSite(t)
+	me := "paperclip-default.session_token=s1"
+	img := func(q string) step { return step{Method: "GET", Target: "/api/fitt-feedback?op=" + q, Cookie: me} }
+	a := runSteps(t, route, siteEnv(site), loginAs(me), pollAs(me), listAs(me),
+		img("images&id="+tkTicket), img("image&id="+tkTicket+"&image=pin-1"))
+	if a[2].Status != 200 || a[3].Status != 200 || a[4].Status != 200 {
+		t.Fatalf("list %d images %d image %d, want 200", a[2].Status, a[3].Status, a[4].Status)
+	}
+	want := []string{"/tickets?status=all&limit=50&include_others_held=1", "/tickets/" + tkTicket + "/images?include_others_held=1",
+		"/tickets/" + tkTicket + "/images/pin-1?include_others_held=1"}
+	if got := site.targets("/tickets"); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("asked fittcore\n %q\nwant\n %q", got, want)
+	}
+}
+
+// A fittcore older than the flag answers it 400: the route asks once more without it,
+// as the window always did, and from then on asks that fittcore without it.
+func TestTicketWindowAsksAnOlderFittcoreWithoutTheFlag(t *testing.T) {
+	route := ticketRoute(t)
+	site := newFakeSite(t)
+	site.refusesOthersHeld = true
+	me := "paperclip-default.session_token=s1"
+	img := func(q string) step { return step{Method: "GET", Target: "/api/fitt-feedback?op=" + q, Cookie: me} }
+	a := runSteps(t, route, siteEnv(site), loginAs(me), pollAs(me), listAs(me), listAs(me),
+		img("images&id="+tkTicket), img("image&id="+tkTicket+"&image=pin-1"))
+	for i := 2; i < len(a); i++ {
+		if a[i].Status != 200 {
+			t.Errorf("step %d = %d %s, want 200", i, a[i].Status, a[i].Body)
+		}
+	}
+	want := []string{"/tickets?status=all&limit=50&include_others_held=1", "/tickets?status=all&limit=50",
+		"/tickets?status=all&limit=50", "/tickets/" + tkTicket + "/images", "/tickets/" + tkTicket + "/images/pin-1"}
+	if got := site.targets("/tickets"); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("asked fittcore\n %q\nwant\n %q", got, want)
 	}
 }

@@ -934,11 +934,12 @@
   }
   function inStage(kind) { return tk.items.filter(function (f) { return stage(f) === kind; }); }
   function hint(f) { return typeof f.status === "string" && Object.prototype.hasOwnProperty.call(THINT, f.status) ? THINT[f.status] : ""; }
-  // mineToSend: the user may send this draft. DV's fittcore lists every tester's drafts
-  // (14 Dec 2026) and sends only the writer's own (someone else's comes back not_found);
-  // a draft without sender_is_me (a customer site's fittcore) is the user's, as before.
-  function mineToSend(f) { return f.sender_is_me !== false; }
-  function picked() { return waiting().filter(function (f) { return mineToSend(f) && tk.sel[f.id]; }).map(function (f) { return f.id; }); }
+  // sendable: the user may send this draft. DV's fittcore lists every tester's drafts
+  // (14 Dec 2026, asked with include_others_held=1) and says so in can_send; someone
+  // else's comes back not_found if sent anyway. A fittcore older than can_send goes by
+  // sender_is_me, and one without that too lists only the user's own, as before.
+  function sendable(f) { return typeof f.can_send === "boolean" ? f.can_send : f.sender_is_me !== false; }
+  function picked() { return waiting().filter(function (f) { return sendable(f) && tk.sel[f.id]; }).map(function (f) { return f.id; }); }
   function when(iso) {
     var d = new Date(iso);
     if (!iso || isNaN(d.getTime())) return "";
@@ -1011,8 +1012,8 @@
   function renderTickets() {
     if (!TICKETS) return;
     var ready = tk.view === "ready";
-    // The 📋 badge is what the user can send; the tab counts every draft it lists.
-    var n = ready ? waiting().filter(mineToSend).length : 0;
+    // "รอส่ง" and the 📋 badge count what the user can send (DV, 14 Dec 2026).
+    var n = ready ? waiting().filter(sendable).length : 0;
     tbadge.textContent = String(n);
     tbadge.hidden = n === 0;
     if (tscrim.hidden) return;
@@ -1025,7 +1026,7 @@
       b.setAttribute("aria-selected", current ? "true" : "false");
       b.disabled = !ready;
     });
-    root.querySelector(".tn-new").textContent = ready ? String(waiting().length) : "";
+    root.querySelector(".tn-new").textContent = ready ? String(n) : "";
     root.querySelector(".tn-sent").textContent = ready ? String(others().length) : "";
     root.querySelector(".tn-doing").textContent = ready ? String(inStage("doing").length) : "";
     root.querySelector(".tn-done").textContent = ready ? String(inStage("done").length) : "";
@@ -1099,7 +1100,7 @@
     var canSend = mode() === "triage";
     // "เลือกทั้งหมด" is every draft of the user's that the search shows; someone else's
     // draft is theirs to send (DV, 14 Dec 2026).
-    var own = list.filter(mineToSend);
+    var own = list.filter(sendable);
     var every = own.length > 0 && own.every(function (f) { return tk.sel[f.id]; });
     if (canSend && own.length) {
       h += "<div class='tlisthead'><label class='tselall'><input type='checkbox' data-all" + (every ? " checked" : "") +
@@ -1107,14 +1108,14 @@
     }
     h += "<ul class='tlist'>";
     list.forEach(function (f) {
-      var mine = mineToSend(f);
+      var mine = sendable(f);
       var on = mine && !!tk.sel[f.id];
       // Whose draft it is, on every row fittcore names a sender: the user's own as
-      // "โดย <name> (คุณ)", someone else's as "ร่างของ <name> — ผู้เขียนต้องกดส่งเอง".
+      // "โดย <name> (คุณ)", someone else's, read-only, as "ร่างของ <name> — ผู้เขียนต้องกดส่งเอง".
       var who = f.sender_is_me === true && typeof f.sender_name === "string" && f.sender_name.trim()
         ? f.sender_name.trim().slice(0, 120) + " (คุณ)" : senderOf(f);
       var body = "<span class='tmain'><span class='tmeta'>" + meta(f) + pill(f) + "</span><span class='ttxt'>" + esc(text(f)) + "</span>" +
-        (!mine ? "<span class='tro'>ร่างของ " + esc(senderOf(f)) + " — ผู้เขียนต้องกดส่งเอง</span>"
+        (!mine && f.sender_is_me !== true ? "<span class='tro'>ร่างของ " + esc(senderOf(f)) + " — ผู้เขียนต้องกดส่งเอง</span>"
           : who ? "<span class='tby'>โดย " + esc(who) + "</span>" : "") + "</span>";
       h += "<li class='tk" + (on ? " on" : "") + (mine ? "" : " ro") + "'>" +
         (canSend && mine ? "<label class='tpick'><input type='checkbox' data-pick='" + escq(f.id) + "'" + (on ? " checked" : "") + ">" + body + "</label>" : body) +
@@ -1357,7 +1358,7 @@
     tbody.addEventListener("change", function (e) {
       var el = e.target;
       if (el.hasAttribute("data-mine")) tk.mine = el.checked;
-      else if (el.hasAttribute("data-all")) searched(waiting()).filter(mineToSend).forEach(function (f) { tk.sel[f.id] = el.checked; });
+      else if (el.hasAttribute("data-all")) searched(waiting()).filter(sendable).forEach(function (f) { tk.sel[f.id] = el.checked; });
       else if (el.getAttribute("data-pick")) tk.sel[el.getAttribute("data-pick")] = el.checked;
       else return;
       renderTickets();
