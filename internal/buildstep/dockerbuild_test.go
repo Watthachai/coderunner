@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -235,5 +236,30 @@ func TestCustomerImageRunsAnywhere(t *testing.T) {
 	raw, _ := json.Marshal(NewDemoEnvExample(4123))
 	if !strings.Contains(string(raw), `"CRON_SECRET":""`) {
 		t.Errorf("env example: %s", raw)
+	}
+}
+
+// The customer image's Node comes from one base pinned by digest: a rebuild of an
+// unchanged commit gets the same Node, so a customer's deploy check that compares
+// the image's env (NODE_VERSION) with what runs does not stop on a CRN rebuild
+// (FTC DV, OKR #37: node:22-bookworm-slim moved 22.23.5 -> 22.24.0 under the tag).
+// The digest changes only on purpose, in CRN's code.
+func TestTheCustomerImageBaseIsPinnedByDigest(t *testing.T) {
+	pinned := regexp.MustCompile(`^FROM node:22-bookworm-slim@sha256:[0-9a-f]{64} AS (deps|runner)$`)
+	var bases []string
+	for _, line := range strings.Split(productionDockerfile, "\n") {
+		if !strings.HasPrefix(line, "FROM ") || strings.HasPrefix(line, "FROM deps ") {
+			continue
+		}
+		if !pinned.MatchString(line) {
+			t.Errorf("base not pinned by digest: %q", line)
+		}
+		bases = append(bases, strings.Fields(line)[1])
+	}
+	if len(bases) != 2 || bases[0] != bases[1] {
+		t.Errorf("deps and runner should start from the same pinned base, got %q", bases)
+	}
+	if bases[0] != nodeBaseImage {
+		t.Errorf("base %q, want nodeBaseImage %q", bases[0], nodeBaseImage)
 	}
 }

@@ -18,8 +18,18 @@ import (
 // also packaged in the fitt-build skill and exercised by the delivery verifier.
 // Runtime database scripts are shipped source; this is not a source-secrecy boundary.
 
+// nodeBaseImage is the one base the customer image's deps and runner stages start
+// from, pinned by digest (the multi-arch index; buildx picks linux/amd64), so a
+// rebuild of an unchanged commit ships the same Node: FTC DV's deploy stops when
+// the image's env (NODE_VERSION) differs from what runs (OKR #37, 11 Dec 2026, got
+// 22.24.0 under the bare tag where #36 had 22.23.5). This digest is Node 22.24.0,
+// the base #37 shipped with. Change it only to upgrade on purpose, keep
+// cmd/server/skillassets/assets/Dockerfile the same, and say so in the next build
+// summary to DV.
+const nodeBaseImage = "node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070"
+
 const productionDockerfile = `# Auto-written by FITT Code Runner — locked customer runtime.
-FROM node:22-bookworm-slim AS deps
+FROM ` + nodeBaseImage + ` AS deps
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -38,7 +48,7 @@ RUN npm run build
 # Retain only lockfile-resolved production tools for migrations/bootstrap.
 RUN npm prune --omit=dev --ignore-scripts
 
-FROM node:22-bookworm-slim AS runner
+FROM ` + nodeBaseImage + ` AS runner
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV NODE_ENV=production
