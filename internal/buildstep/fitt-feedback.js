@@ -1499,6 +1499,14 @@
   var attsEl = root.querySelector(".atts");
   var fileIn = root.querySelector(".filein");
   var GREETING = "อยากให้แก้อะไร เล่าได้เลยครับ บอกด้วยว่าอยู่ตรงไหน (กด 📍 ชี้บนหน้าได้) และอยากให้เป็นแบบไหน จะพิมพ์หรือกด 🎤 พูดก็ได้";
+  // Why the AI did not answer, as the route says (DV, 5 Dec 2026): its key refused (401),
+  // too many asks for now (429), or the AI down (5xx) or not reached.
+  var ASSIST_FAILED = {
+    ai_key_refused: "ผู้ช่วย AI ใช้ไม่ได้ตอนนี้ เพราะระบบ AI ไม่รับ key ของแอปนี้ แจ้งผู้ดูแลระบบ หรือกด \"เขียนคำขอเอง\"",
+    ai_busy: "ตอนนี้มีการใช้ผู้ช่วย AI มาก รอสักครู่แล้วส่งอีกครั้ง หรือกด \"เขียนคำขอเอง\"",
+    ai_unreachable: "ระบบ AI ขัดข้องชั่วคราว ลองส่งอีกครั้ง หรือกด \"เขียนคำขอเอง\"",
+    other: "ผู้ช่วยตอบไม่ได้ตอนนี้ ลองส่งอีกครั้ง หรือกด \"เขียนคำขอเอง\"",
+  };
 
   function assistCall(body) {
     return fetch(TICKETS + (TICKETS.indexOf("?") >= 0 ? "&op=assist" : "?op=assist"), {
@@ -1572,11 +1580,14 @@
       if (r.status === 200 && typeof r.data.reply === "string") {
         ai.messages.push({ role: "assistant", text: r.data.reply });
         say("bot", r.data.reply);
+        // What the route says about the files (one the AI did not get, pictures it
+        // refused) is a note: it is not part of the chat the AI gets back.
+        if (typeof r.data.notice === "string") say("note", r.data.notice);
         if (r.data.draft) useDraft(r.data.draft);
         return;
       }
       ai.messages.pop(); // not answered: it can be asked again
-      say("note", "ผู้ช่วยตอบไม่ได้ตอนนี้ ลองส่งอีกครั้ง หรือกด \"เขียนคำขอเอง\"");
+      say("note", Object.prototype.hasOwnProperty.call(ASSIST_FAILED, r.data.error) ? ASSIST_FAILED[r.data.error] : ASSIST_FAILED.other);
     }).finally(function () {
       ai.busy = false;
       askGo.disabled = false;

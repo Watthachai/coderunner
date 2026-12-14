@@ -32,6 +32,7 @@
 | `FITT_TICKET_WINDOW` | – | `1` = เปิดปุ่ม 📋 (ticket ของฉัน) ค่าอื่นหรือไม่ตั้ง = ไม่มีปุ่ม 📋 ส่วน 💬 ใช้ได้ตามปกติทุกกรณี · ตั้งเฉพาะไซต์ลูกค้าที่ fittcore ของบริษัทเปิด widget API แล้ว และ `PLATFORM_FITTCORE_ORIGIN` ต้องเป็น origin เดียวกับ `FITT_FEEDBACK_URL` · ถ้าตั้งแล้วแต่ fittcore ไม่มี `/api/site/widget/v1` ปุ่ม 📋 ก็ไม่ขึ้น (build ที่ทำหลัง 23 พ.ย. 2026) · CRN ใส่ตัวแปรนี้ใน `crn.runtime.json` ให้เอง (required: no) |
 | `FITT_FEEDBACK_AI_URL` | – | ตัวเชื่อม AI ของผู้ช่วยในหน้าต่าง 💬 (ดู docs/feedback-assistant.md) ไม่ตั้ง = ไม่มีผู้ช่วย ใช้ฟอร์มเดิม · build ที่ทำหลัง 23 พ.ย. 2026 |
 | `FITT_FEEDBACK_AI_KEY` | – | key ของตัวเชื่อม AI (secret) ส่งเป็น `Authorization: Bearer` เฉพาะเมื่อตั้งไว้ |
+| `FITT_FEEDBACK_AI_MODEL` | – | ตั้ง (เช่น `fittcore-chat`) = `FITT_FEEDBACK_AI_URL` เป็น base URL แบบ OpenAI (ai-proxy ของ fittcore ไซต์นั้น) และ route เรียก `/chat/completions` ด้วยโมเดลนี้ · ไม่ตั้ง = เรียกตัวเชื่อมของ CRN แบบเดิม (ดู docs/feedback-assistant.md) · build ที่ทำหลัง 14 ธ.ค. 2026 |
 | `DEV_EMAIL` / `DEV_PASSWORD` | – | **เลิกใช้แล้ว** image ปัจจุบันไม่อ่าน |
 
 **admin คนแรก (bootstrap):**

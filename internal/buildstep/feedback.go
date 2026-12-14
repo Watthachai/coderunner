@@ -465,6 +465,165 @@ function assistText(v«: unknown», max«: number»)«: string | null» {
   return typeof v === "string" && v.length <= max ? v : null;
 }
 
+// assistFailed is the AI's refusal as the widget words it: the key refused, too many
+// asks for now, or no AI there. What the AI said is not passed on: it can quote the key.
+function assistFailed(status«: number») {
+  if (status === 401 || status === 403) return assistAnswer(502, { error: "ai_key_refused" });
+  if (status === 429) return assistAnswer(429, { error: "ai_busy" });
+  return assistAnswer(502, { error: "ai_unreachable" });
+}
+
+function logAssist(what«: Record<string, unknown>») {
+  console.info("[fitt-feedback] " + JSON.stringify({ assist: "ai", ...what }));
+}
+
+// Each site's fittcore has an AI of its own (DV, 5 Dec 2026): an OpenAI-style ai-proxy
+// (…/api/companies/<company>/ai-proxy/v1, model fittcore-chat, a key per site). With
+// FITT_FEEDBACK_AI_MODEL set, FITT_FEEDBACK_AI_URL is that base URL and this server asks
+// its /chat/completions itself: CRN's instructions, the answer's shape, the page and the
+// pins in the system message, pictures as image_url. It takes no other file: the
+// customer is told which the AI did not get. When it refuses the pictures, it is asked
+// again without them, and the customer is told that too.
+const ASSIST_PICTURES = ["image/png", "image/jpeg", "image/webp"];
+// What an AI answers to a body it will not take, such as one with pictures.
+const ASSIST_REFUSED = [400, 413, 415, 422];
+
+«type ChatPart = { type: string; text?: string; image_url?: { url: string } };
+type ChatTurn = { role: string; content: string | ChatPart[] };
+type AssistContext = { page: string; pins: string[] };
+type AssistDraft = { text: string; category: string; priority: string };
+»
+// assistTurns is the chat as chat APIs take it: the customer speaks first and last, and
+// messages of one side in a row are one turn. null when the customer has not the last word.
+function assistTurns(messages«: AssistMessage[]»)«: ChatTurn[] | null» {
+  const turns«: { role: string; content: string }[]» = [];
+  for (const m of messages) {
+    if (!turns.length && m.role !== "user") continue;
+    const last = turns[turns.length - 1];
+    if (last && last.role === m.role) last.content += "\n" + m.text;
+    else turns.push({ role: m.role, content: m.text });
+  }
+  return turns.length && turns[turns.length - 1].role === "user" ? turns : null;
+}
+
+function assistSystem(context«: AssistContext», unseen«: string[]»)«: string» {
+  const lines = [
+    ASSIST_INSTRUCTIONS,
+    "Answer with one JSON object and nothing else, no code fence, that fits this JSON Schema: " + JSON.stringify(ASSIST_SCHEMA),
+    "context: " + JSON.stringify(context),
+  ];
+  if (unseen.length) {
+    lines.push("The customer also attached files you cannot open here: " + unseen.join(", ") +
+      ". Do not guess what is in them: ask the customer to write in the chat what you need from them.");
+  }
+  return lines.join("\n");
+}
+
+function assistObject(s«: string»)«: Record<string, unknown> | null» {
+  try {
+    const v = JSON.parse(s);
+    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+// assistRead is what the model wrote as the widget takes it: the JSON {reply, draft}
+// asked for, also in a code fence or after a line of text; any other text is the reply,
+// with no draft (DV, 5 Dec 2026). A draft of a kind or priority the form has not gets
+// the form's own. null when there is nothing to show.
+function assistRead(content«: unknown»)«: { reply: string; draft: AssistDraft | null } | null» {
+  const text = (typeof content === "string" ? content : Array.isArray(content)
+    ? content.map((p«: { text?: unknown }») => (p && typeof p.text === "string" ? p.text : "")).join("")
+    : "").trim();
+  if (!text) return null;
+  const fenced = /^\x60\x60\x60[A-Za-z]*\s*([\s\S]*?)\s*\x60\x60\x60$/.exec(text);
+  const body = fenced ? fenced[1] : text;
+  let v = assistObject(body);
+  if (!v && !fenced) {
+    const from = body.indexOf("{");
+    const embedded = from >= 0 ? assistObject(body.slice(from, body.lastIndexOf("}") + 1)) : null;
+    if (embedded && typeof embedded.reply === "string" && embedded.reply.trim()) v = embedded;
+  }
+  if (!v) return { reply: text.slice(0, ASSIST_REPLY), draft: null };
+  const reply = typeof v.reply === "string" ? v.reply.trim().slice(0, ASSIST_REPLY) : "";
+  if (!reply) return null;
+  const d = (v.draft && typeof v.draft === "object" ? v.draft : {})« as { text?: unknown; category?: unknown; priority?: unknown }»;
+  const draftText = typeof d.text === "string" ? d.text.trim().slice(0, ASSIST_DRAFT) : "";
+  return {
+    reply,
+    draft: draftText
+      ? {
+          text: draftText,
+          category: ASSIST_KINDS.includes(d.category« as string») ? (d.category« as string») : "feature",
+          priority: ASSIST_PRIORITIES.includes(d.priority« as string») ? (d.priority« as string») : "med",
+        }
+      : null,
+  };
+}
+
+async function assistChat(url«: string», model«: string», messages«: AssistMessage[]», context«: AssistContext», files«: AssistFile[]»)«: Promise<Response>» {
+  const turns = assistTurns(messages);
+  if (!turns) return assistAnswer(400, { error: "invalid_request" });
+  const pictures = files.filter((f) => ASSIST_PICTURES.includes(f.type));
+  const others = files.filter((f) => !ASSIST_PICTURES.includes(f.type)).map((f) => f.name);
+  const notices«: string[]» = [];
+  if (others.length) {
+    notices.push("AI ไม่ได้อ่านไฟล์ " + others.join(", ") + " เพราะส่งให้ AI ได้เฉพาะรูป พิมพ์สิ่งที่ต้องการจากไฟล์ลงในแชตได้เลยครับ");
+  }
+  const headers«: Record<string, string>» = { "content-type": "application/json", accept: "application/json" };
+  if (process.env.FITT_FEEDBACK_AI_KEY) headers.authorization = "Bearer " + process.env.FITT_FEEDBACK_AI_KEY;
+  const post = async (withPictures«: boolean»)«: Promise<Response | null>» => {
+    const last = turns[turns.length - 1];
+    const sent«: ChatTurn[]» = turns.slice(0, -1);
+    if (withPictures && pictures.length) {
+      const parts«: ChatPart[]» = [{ type: "text", text: last.content« as string» }];
+      for (const f of pictures) {
+        parts.push({ type: "text", text: "file: " + f.name });
+        parts.push({ type: "image_url", image_url: { url: "data:" + f.type + ";base64," + f.data } });
+      }
+      sent.push({ role: "user", content: parts });
+    } else {
+      sent.push(last);
+    }
+    const unseen = withPictures ? others : files.map((f) => f.name);
+    try {
+      return await fetch(url.replace(/\/+$/, "") + "/chat/completions", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ model, messages: [{ role: "system", content: assistSystem(context, unseen) }, ...sent], stream: false }),
+        redirect: "manual",
+        signal: AbortSignal.timeout(ASSIST_TIMEOUT_MS),
+      });
+    } catch {
+      return null;
+    }
+  };
+  let res = await post(true);
+  if (res && pictures.length && ASSIST_REFUSED.includes(res.status)) {
+    logAssist({ status: res.status, pictures: pictures.length, again: "without pictures" });
+    await res.body?.cancel();
+    notices.push("ระบบ AI ไม่รับรูปที่แนบ คำตอบนี้มาจากข้อความอย่างเดียวครับ");
+    res = await post(false);
+  }
+  if (!res) {
+    logAssist({ status: "unreachable" });
+    return assistAnswer(502, { error: "ai_unreachable" });
+  }
+  if (!res.ok || res.type === "opaqueredirect") {
+    logAssist({ status: res.status });
+    await res.body?.cancel();
+    return assistFailed(res.status);
+  }
+  const o = (await res.json().catch(() => null))« as { choices?: { message?: { content?: unknown } }[] } | null»;
+  const answer = assistRead(o?.choices?.[0]?.message?.content);
+  if (!answer) {
+    logAssist({ status: res.status, answer: "none" });
+    return assistAnswer(502, { error: "bad_answer" });
+  }
+  return assistAnswer(200, notices.length ? { ...answer, notice: notices.join("\n") } : answer);
+}
+
 async function assist(request«: Request»)«: Promise<Response>» {
   const url = process.env.FITT_FEEDBACK_AI_URL;
   const raw = await readBody(request, ASSIST_MAX_BYTES);
@@ -500,12 +659,14 @@ async function assist(request«: Request»)«: Promise<Response>» {
   if (!messages.length) return assistAnswer(200, { on: Boolean(url) });
   if (!url) return assistAnswer(503, { error: "not_open" });
   const c = (b.context && typeof b.context === "object" ? b.context : {})« as { page?: unknown; pins?: unknown }»;
-  const context = {
+  const context«: AssistContext» = {
     page: typeof c.page === "string" ? c.page.slice(0, 500) : "",
     pins: Array.isArray(c.pins)
       ? c.pins.filter((p«: unknown») => typeof p === "string").slice(0, 10).map((p«: string») => p.slice(0, 300))
       : [],
   };
+  const model = process.env.FITT_FEEDBACK_AI_MODEL;
+  if (model) return assistChat(url, model, messages, context, files);
   const headers«: Record<string, string>» = { "content-type": "application/json", accept: "application/json" };
   if (process.env.FITT_FEEDBACK_AI_KEY) headers.authorization = "Bearer " + process.env.FITT_FEEDBACK_AI_KEY;
   let res«: Response»;
@@ -522,7 +683,7 @@ async function assist(request«: Request»)«: Promise<Response>» {
   }
   if (!res.ok || res.type === "opaqueredirect") {
     await res.body?.cancel();
-    return assistAnswer(502, { error: "ai_unreachable" });
+    return assistFailed(res.status);
   }
   const bad = assistAnswer(502, { error: "bad_answer" });
   const v = (await res.json().catch(() => null))« as { reply?: unknown; draft?: unknown } | null»;
