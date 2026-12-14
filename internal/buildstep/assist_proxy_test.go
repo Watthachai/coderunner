@@ -145,81 +145,152 @@ const (
 	pngData  = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg=="
 	pdfData  = "JVBERi0xLjQKJcOkw7zDtsOfCg=="
 	xlsxData = "UEsDBBQAAAAIAA=="
+	csvData  = "YSxiCjEsMgo="
+	xlsxType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 )
 
 const askWithFiles = `{"messages":[{"role":"user","text":"อยากได้เมนูใหม่จากเอกสารไฟล์นี้"}],"files":[` +
 	`{"name":"ตัวอย่าง.pdf","type":"application/pdf","data":"` + pdfData + `"},` +
-	`{"name":"ฟิลด์.xlsx","type":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","data":"` + xlsxData + `"},` +
+	`{"name":"ฟิลด์.xlsx","type":"` + xlsxType + `","data":"` + xlsxData + `"},` +
+	`{"name":"รายการ.csv","type":"text/csv","data":"` + csvData + `"},` +
 	`{"name":"จุดที่ 1.png","type":"image/png","data":"` + pngData + `"}]}`
 
-// Pictures go to the proxy as image_url; any other file does not, and the customer is
-// told which (DV, 5 Dec 2026).
-func TestAssistSendsThePictureAndSaysWhichFilesTheAIDidNotGet(t *testing.T) {
-	ai := newFakeChat(t)
-	got := runStepsEnv(t, ticketRoute(t), chatEnv(ai), assistStep(askWithFiles))
-	if got[0].Status != 200 {
-		t.Fatalf("got %d %s", got[0].Status, got[0].Body)
-	}
-	if strings.Contains(ai.raw[0], pdfData) || strings.Contains(ai.raw[0], xlsxData) {
-		t.Errorf("a document went to the proxy: %s", ai.raw[0])
-	}
-	msgs := messagesOf(t, ai, 0)
+// sentParts is what the last user message of the proxy's i-th call holds: its texts, its
+// pictures' URLs, and its documents as filename=file_data.
+func sentParts(t *testing.T, f *fakeChat, i int) (texts, images, docs []string) {
+	t.Helper()
+	msgs := messagesOf(t, f, i)
 	parts, _ := msgs[len(msgs)-1]["content"].([]any)
-	var images, texts []string
 	for _, p := range parts {
 		pp, _ := p.(map[string]any)
 		switch pp["type"] {
 		case "image_url":
 			u, _ := pp["image_url"].(map[string]any)
 			images = append(images, u["url"].(string))
+		case "file":
+			d, _ := pp["file"].(map[string]any)
+			docs = append(docs, d["filename"].(string)+"="+d["file_data"].(string))
 		case "text":
 			texts = append(texts, pp["text"].(string))
 		}
 	}
+	return texts, images, docs
+}
+
+func noticeOf(t *testing.T, body string) string {
+	t.Helper()
+	var back map[string]any
+	json.Unmarshal([]byte(body), &back)
+	notice, _ := back["notice"].(string)
+	return notice
+}
+
+// Pictures go to the proxy as image_url, PDF, Word and Excel as file (Sarunporn, 14 Dec
+// 2026); a text file does not, and the customer is told which the AI did not get.
+func TestAssistSendsPicturesAndDocumentsToTheProxy(t *testing.T) {
+	ai := newFakeChat(t)
+	got := runStepsEnv(t, ticketRoute(t), chatEnv(ai), assistStep(askWithFiles))
+	if got[0].Status != 200 {
+		t.Fatalf("got %d %s", got[0].Status, got[0].Body)
+	}
+	texts, images, docs := sentParts(t, ai, 0)
 	if len(images) != 1 || images[0] != "data:image/png;base64,"+pngData {
 		t.Errorf("pictures sent: %v", images)
 	}
-	if len(texts) == 0 || texts[0] != "อยากได้เมนูใหม่จากเอกสารไฟล์นี้" || !strings.Contains(strings.Join(texts, "\n"), "จุดที่ 1.png") {
+	want := []string{"ตัวอย่าง.pdf=data:application/pdf;base64," + pdfData, "ฟิลด์.xlsx=data:" + xlsxType + ";base64," + xlsxData}
+	if strings.Join(docs, "|") != strings.Join(want, "|") {
+		t.Errorf("documents sent: %v", docs)
+	}
+	if strings.Contains(ai.raw[0], csvData) {
+		t.Errorf("the text file went to the proxy: %s", ai.raw[0])
+	}
+	all := strings.Join(texts, "\n")
+	if len(texts) == 0 || texts[0] != "อยากได้เมนูใหม่จากเอกสารไฟล์นี้" || !strings.Contains(all, "จุดที่ 1.png") || !strings.Contains(all, "ตัวอย่าง.pdf") {
 		t.Errorf("texts sent: %q", texts)
 	}
-	var back map[string]any
-	json.Unmarshal([]byte(got[0].Body), &back)
-	notice, _ := back["notice"].(string)
-	for _, want := range []string{"ตัวอย่าง.pdf", "ฟิลด์.xlsx", "ไม่ได้"} {
-		if !strings.Contains(notice, want) {
-			t.Errorf("the notice lacks %q: %s", want, got[0].Body)
-		}
+	notice := noticeOf(t, got[0].Body)
+	if !strings.Contains(notice, "รายการ.csv") || !strings.Contains(notice, "ไม่ได้อ่าน") {
+		t.Errorf("the notice does not name the text file: %s", got[0].Body)
 	}
-	if strings.Contains(notice, "จุดที่ 1.png") {
-		t.Errorf("the notice names a picture the AI got: %s", notice)
+	for _, sent := range []string{"ตัวอย่าง.pdf", "ฟิลด์.xlsx", "จุดที่ 1.png"} {
+		if strings.Contains(notice, sent) {
+			t.Errorf("the notice names %s, which the AI got: %s", sent, notice)
+		}
 	}
 }
 
-// When the proxy refuses the pictures, the route asks again without them and tells the
-// customer that the AI answered from the text alone.
-func TestAssistAsksAgainWithoutPicturesTheProxyRefuses(t *testing.T) {
+// A file over 10 MiB does not go (Sarunporn, 14 Dec 2026): the customer is told.
+func TestAssistKeepsAFileOverTenMiBFromTheProxy(t *testing.T) {
 	ai := newFakeChat(t)
-	ai.answer = func(w http.ResponseWriter, body string) {
-		if strings.Contains(body, "image_url") {
-			w.Header().Set("content-type", "application/json")
-			w.WriteHeader(400)
-			io.WriteString(w, `{"error":{"message":"image input is not supported"}}`)
-			return
-		}
-		chatReply(w, chatMove)
+	s := assistStep(`{"messages":[{"role":"user","text":"ตามไฟล์นี้"}],"files":[{"name":"ใหญ่.pdf","type":"application/pdf","data":"@@PAD@@"}]}`)
+	s.Pad = 13985000 // base64 of 10,488,750 bytes, over 10 MiB, and the body under the route's 14 MiB
+	got := runStepsEnv(t, ticketRoute(t), chatEnv(ai), s)
+	if got[0].Status != 200 || len(ai.got) != 1 {
+		t.Fatalf("got %d %.300s after %d calls", got[0].Status, got[0].Body, len(ai.got))
 	}
+	if strings.Contains(ai.raw[0], "AAAAAAAA") {
+		t.Error("the file over 10 MiB went to the proxy")
+	}
+	if notice := noticeOf(t, got[0].Body); !strings.Contains(notice, "ใหญ่.pdf") || !strings.Contains(notice, "10 MB") {
+		t.Errorf("notice: %s", got[0].Body)
+	}
+}
+
+// When the proxy refuses what was attached, the route asks again without the documents,
+// then without the pictures, and tells the customer which files the AI did not read.
+func TestAssistAsksAgainWithoutTheFilesTheProxyRefuses(t *testing.T) {
+	refusing := func(marks ...string) func(w http.ResponseWriter, body string) {
+		return func(w http.ResponseWriter, body string) {
+			for _, m := range marks {
+				if strings.Contains(body, m) {
+					w.Header().Set("content-type", "application/json")
+					w.WriteHeader(400)
+					io.WriteString(w, `{"error":{"message":"input not supported"}}`)
+					return
+				}
+			}
+			chatReply(w, chatMove)
+		}
+	}
+	for name, tc := range map[string]struct {
+		marks        []string
+		calls        int
+		unread, read []string
+	}{
+		"documents": {[]string{`"type":"file"`}, 2, []string{"ตัวอย่าง.pdf", "ฟิลด์.xlsx"}, []string{"จุดที่ 1.png"}},
+		"all files": {[]string{`"type":"file"`, `"image_url"`}, 3, []string{"ตัวอย่าง.pdf", "ฟิลด์.xlsx", "จุดที่ 1.png"}, nil},
+	} {
+		ai := newFakeChat(t)
+		ai.answer = refusing(tc.marks...)
+		got := runStepsEnv(t, ticketRoute(t), chatEnv(ai), assistStep(askWithFiles))
+		if got[0].Status != 200 || len(ai.got) != tc.calls {
+			t.Fatalf("%s: got %d %s after %d calls", name, got[0].Status, got[0].Body, len(ai.got))
+		}
+		last := ai.raw[len(ai.raw)-1]
+		if strings.Contains(last, pdfData) || !strings.Contains(last, "อยากได้เมนูใหม่") || strings.Contains(last, pngData) == (tc.read == nil) {
+			t.Errorf("%s: the last call: %.400s", name, last)
+		}
+		notice := noticeOf(t, got[0].Body)
+		for _, n := range tc.unread {
+			if !strings.Contains(notice, n) {
+				t.Errorf("%s: the notice does not name %s: %s", name, n, notice)
+			}
+		}
+		for _, n := range tc.read {
+			if strings.Contains(notice, n) {
+				t.Errorf("%s: the notice names %s, which the AI read: %s", name, n, notice)
+			}
+		}
+		if back := got[0].Body; !strings.Contains(back, "อยากให้ไปอยู่ใต้ตารางรายการใช่ไหมครับ") {
+			t.Errorf("%s: answer %s", name, back)
+		}
+	}
+	ai := newFakeChat(t)
+	ai.answer = refusing(`"image_url"`)
 	body := `{"messages":[{"role":"user","text":"ปุ่มนี้"}],"files":[{"name":"จุดที่ 1.png","type":"image/png","data":"` + pngData + `"}]}`
 	got := runStepsEnv(t, ticketRoute(t), chatEnv(ai), assistStep(body))
-	if got[0].Status != 200 || len(ai.got) != 2 {
-		t.Fatalf("got %d %s after %d calls", got[0].Status, got[0].Body, len(ai.got))
-	}
-	if strings.Contains(ai.raw[1], "image_url") || strings.Contains(ai.raw[1], pngData) || !strings.Contains(ai.raw[1], "ปุ่มนี้") {
-		t.Errorf("the second call: %s", ai.raw[1])
-	}
-	var back map[string]any
-	json.Unmarshal([]byte(got[0].Body), &back)
-	if back["reply"] != "อยากให้ไปอยู่ใต้ตารางรายการใช่ไหมครับ" || !strings.Contains(back["notice"].(string), "รูป") {
-		t.Errorf("answer: %s", got[0].Body)
+	if got[0].Status != 200 || len(ai.got) != 2 || strings.Contains(ai.raw[1], "image_url") || !strings.Contains(noticeOf(t, got[0].Body), "จุดที่ 1.png") {
+		t.Errorf("pictures alone: got %d %s after %d calls", got[0].Status, got[0].Body, len(ai.got))
 	}
 }
 
@@ -293,6 +364,25 @@ func TestTheWidgetSaysWhyTheAssistantDidNotAnswer(t *testing.T) {
 		`ai_key_refused:`, `ai_busy:`, `ai_unreachable:`} {
 		if !strings.Contains(feedbackWidgetJS, want) {
 			t.Errorf("the widget lacks %s", want)
+		}
+	}
+}
+
+// A document attached in the chat goes to the AI, and what it hides (a hidden sheet, a
+// comment) may go too: the customer is told once a chat, at the first one (Sarunporn, 14
+// Dec 2026). Nothing a browser can read names the AI's maker (the user, 14 Dec 2026).
+func TestTheChatSaysWhatADocumentSendsAndNeverWhoseAIItIs(t *testing.T) {
+	for _, want := range []string{"ai.warned", "HIDDEN_NOTE", "ซ่อน"} {
+		if !strings.Contains(feedbackWidgetJS, want) {
+			t.Errorf("the widget lacks %q", want)
+		}
+	}
+	_, route := feedbackRoute("app", ".tsx", "http://x.test/feedback")
+	for name, src := range map[string]string{"widget": feedbackWidgetJS, "route": route} {
+		for _, maker := range []string{"gemini", "google", "openai", "anthropic"} {
+			if strings.Contains(strings.ToLower(src), maker) {
+				t.Errorf("the %s names %q", name, maker)
+			}
 		}
 	}
 }

@@ -1493,7 +1493,7 @@
   var ftail = root.querySelector(".ftail");
   var noteLbl = root.querySelector(".notelbl");
   var back = root.querySelector(".back");
-  var ai = { on: false, messages: [], busy: false, files: [] };
+  var ai = { on: false, messages: [], busy: false, files: [], warned: false };
   var nudged = false; // asked once where a short report is about
   var fromDraft = false; // the note is the 💬 assistant's draft
   var attsEl = root.querySelector(".atts");
@@ -1535,6 +1535,7 @@
   function startChat() {
     ai.messages = [];
     ai.files = [];
+    ai.warned = false;
     renderAtts();
     logEl.textContent = "";
     say("bot", GREETING);
@@ -1599,11 +1600,13 @@
   // also go to the team in the report (pinsFromChat); a document the AI reads, and its
   // draft says what the team needs from it.
   // A spec for a new menu or section often comes as Excel or Word: the AI reads their
-  // text (CRN's AI turns them into text for Gemini); like a PDF, they don't go in the report.
+  // text; like a PDF, they don't go in the report.
   var XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   var DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  var PDF = "application/pdf";
   var ATTACH_TYPES = ["image/png", "image/jpeg", "image/webp", "application/pdf", "text/plain", "text/csv", XLSX, DOCX];
   var ATTACH_MAX = 9 * 1024 * 1024; // everything the AI gets in one turn, before base64
+  var HIDDEN_NOTE = "ไฟล์ที่แนบจะถูกส่งให้ระบบ AI อ่านทั้งไฟล์ เนื้อหาที่ซ่อนอยู่ในไฟล์ (เช่น ชีตหรือแถวที่ซ่อน คอมเมนต์) อาจถูกส่งไปด้วย ถ้ามีข้อมูลที่ไม่อยากส่ง ให้เอาออกจากไฟล์ก่อนแนบครับ";
   function attachedSize() {
     var n = 0;
     ai.files.forEach(function (f) { n += f.size; });
@@ -1624,6 +1627,12 @@
       ai.files.push({ name: name, type: type, data: url.slice(url.indexOf(",") + 1), size: file.size,
         url: type.indexOf("image/") === 0 ? url : "" });
       renderAtts();
+      // A document goes to the AI whole, with what it hides (Sarunporn, 14 Dec 2026): said
+      // once a chat, at the first one.
+      if ([PDF, XLSX, DOCX].indexOf(type) >= 0 && !ai.warned) {
+        ai.warned = true;
+        say("note", HIDDEN_NOTE);
+      }
     };
     reader.readAsDataURL(file);
   }

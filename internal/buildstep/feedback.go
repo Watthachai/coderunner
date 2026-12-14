@@ -477,18 +477,27 @@ function logAssist(what«: Record<string, unknown>») {
   console.info("[fitt-feedback] " + JSON.stringify({ assist: "ai", ...what }));
 }
 
-// Each site's fittcore has an AI of its own (DV, 5 Dec 2026): an OpenAI-style ai-proxy
+// Each site's fittcore has an AI of its own (DV, 5 Dec 2026): a chat-completions ai-proxy
 // (…/api/companies/<company>/ai-proxy/v1, model fittcore-chat, a key per site). With
 // FITT_FEEDBACK_AI_MODEL set, FITT_FEEDBACK_AI_URL is that base URL and this server asks
 // its /chat/completions itself: CRN's instructions, the answer's shape, the page and the
-// pins in the system message, pictures as image_url. It takes no other file: the
-// customer is told which the AI did not get. When it refuses the pictures, it is asked
-// again without them, and the customer is told that too.
+// pins in the system message, pictures as image_url, PDF, Word and Excel as file, each
+// file at most 10 MiB (14 Dec 2026). A text file does not go: the customer is told which
+// files the AI did not get. When the AI refuses what was attached, it is asked again
+// without the documents, then without the pictures, and the customer is told which
+// files it did not read. The whole call stays under the proxy's 20 MiB, since what the
+// browser sends here is at most ASSIST_MAX_BYTES.
 const ASSIST_PICTURES = ["image/png", "image/jpeg", "image/webp"];
+const ASSIST_DOCUMENTS = [
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+];
+const ASSIST_FILE_MAX = 10 * 1024 * 1024;
 // What an AI answers to a body it will not take, such as one with pictures.
 const ASSIST_REFUSED = [400, 413, 415, 422];
 
-«type ChatPart = { type: string; text?: string; image_url?: { url: string } };
+«type ChatPart = { type: string; text?: string; image_url?: { url: string }; file?: { filename: string; file_data: string } };
 type ChatTurn = { role: string; content: string | ChatPart[] };
 type AssistContext = { page: string; pins: string[] };
 type AssistDraft = { text: string; category: string; priority: string };
@@ -565,28 +574,35 @@ function assistRead(content«: unknown»)«: { reply: string; draft: AssistDraft
 async function assistChat(url«: string», model«: string», messages«: AssistMessage[]», context«: AssistContext», files«: AssistFile[]»)«: Promise<Response>» {
   const turns = assistTurns(messages);
   if (!turns) return assistAnswer(400, { error: "invalid_request" });
-  const pictures = files.filter((f) => ASSIST_PICTURES.includes(f.type));
-  const others = files.filter((f) => !ASSIST_PICTURES.includes(f.type)).map((f) => f.name);
+  // A file's size, from its base64.
+  const sizeOf = (f«: AssistFile») => (f.data.length / 4) * 3 - (f.data.endsWith("==") ? 2 : f.data.endsWith("=") ? 1 : 0);
+  const fits = (f«: AssistFile») => sizeOf(f) <= ASSIST_FILE_MAX;
+  const pictures = files.filter((f) => ASSIST_PICTURES.includes(f.type) && fits(f));
+  const documents = files.filter((f) => ASSIST_DOCUMENTS.includes(f.type) && fits(f));
+  const others = files.filter((f) => !pictures.includes(f) && !documents.includes(f)).map((f) => f.name);
   const notices«: string[]» = [];
   if (others.length) {
-    notices.push("AI ไม่ได้อ่านไฟล์ " + others.join(", ") + " เพราะส่งให้ AI ได้เฉพาะรูป พิมพ์สิ่งที่ต้องการจากไฟล์ลงในแชตได้เลยครับ");
+    notices.push("AI ไม่ได้อ่านไฟล์ " + others.join(", ") + " เพราะส่งให้ AI ได้เฉพาะรูป, PDF, Word และ Excel ไฟล์ละไม่เกิน 10 MB พิมพ์สิ่งที่ต้องการจากไฟล์ลงในแชตได้เลยครับ");
   }
   const headers«: Record<string, string>» = { "content-type": "application/json", accept: "application/json" };
   if (process.env.FITT_FEEDBACK_AI_KEY) headers.authorization = "Bearer " + process.env.FITT_FEEDBACK_AI_KEY;
-  const post = async (withPictures«: boolean»)«: Promise<Response | null>» => {
+  const post = async (sending«: AssistFile[]»)«: Promise<Response | null>» => {
     const last = turns[turns.length - 1];
     const sent«: ChatTurn[]» = turns.slice(0, -1);
-    if (withPictures && pictures.length) {
+    if (sending.length) {
       const parts«: ChatPart[]» = [{ type: "text", text: last.content« as string» }];
-      for (const f of pictures) {
+      for (const f of sending) {
+        const data = "data:" + f.type + ";base64," + f.data;
         parts.push({ type: "text", text: "file: " + f.name });
-        parts.push({ type: "image_url", image_url: { url: "data:" + f.type + ";base64," + f.data } });
+        parts.push(ASSIST_PICTURES.includes(f.type)
+          ? { type: "image_url", image_url: { url: data } }
+          : { type: "file", file: { filename: f.name, file_data: data } });
       }
       sent.push({ role: "user", content: parts });
     } else {
       sent.push(last);
     }
-    const unseen = withPictures ? others : files.map((f) => f.name);
+    const unseen = files.filter((f) => !sending.includes(f)).map((f) => f.name);
     try {
       return await fetch(url.replace(/\/+$/, "") + "/chat/completions", {
         method: "POST",
@@ -599,12 +615,21 @@ async function assistChat(url«: string», model«: string», messages«: Assist
       return null;
     }
   };
-  let res = await post(true);
-  if (res && pictures.length && ASSIST_REFUSED.includes(res.status)) {
-    logAssist({ status: res.status, pictures: pictures.length, again: "without pictures" });
+  // Asked with everything that can go, then without the documents, then with no file.
+  const tries = [[...documents, ...pictures], pictures, []].filter((list, i, all) => i === 0 || list.length < all[i - 1].length);
+  let sending = tries[0];
+  let res = await post(sending);
+  for (const next of tries.slice(1)) {
+    if (!res || !ASSIST_REFUSED.includes(res.status)) break;
+    logAssist({ status: res.status, files: sending.length, again: next.length });
     await res.body?.cancel();
-    notices.push("ระบบ AI ไม่รับรูปที่แนบ คำตอบนี้มาจากข้อความอย่างเดียวครับ");
-    res = await post(false);
+    sending = next;
+    res = await post(sending);
+  }
+  const unread = files.filter((f) => (pictures.includes(f) || documents.includes(f)) && !sending.includes(f)).map((f) => f.name);
+  if (res && res.ok && unread.length) {
+    notices.push("AI ไม่ได้อ่านไฟล์ " + unread.join(", ") + " เพราะระบบ AI ไม่รับ คำตอบนี้มาจาก" +
+      (sending.length ? "ข้อความและไฟล์ที่เหลือครับ" : "ข้อความอย่างเดียวครับ"));
   }
   if (!res) {
     logAssist({ status: "unreachable" });
