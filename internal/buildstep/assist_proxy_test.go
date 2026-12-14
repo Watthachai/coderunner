@@ -399,7 +399,10 @@ func TestAssistGivesTheProxyPlainFileNames(t *testing.T) {
 		file(`../../ลับ/สเปก`, "application/pdf", pdfData) + `,` +
 		file(`a\u0007b\\c.DOCX`, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", xlsxData) + `,` +
 		file(`.ซ่อน.xlsx`, xlsxType, xlsxData) + `,` +
-		file(`..`, "application/pdf", pdfData) + `]}`
+		file(`..`, "application/pdf", pdfData) + `,` +
+		file(` .ซ่อน.pdf`, "application/pdf", pdfData) + `,` +
+		file(`abc\u202efdp.pdf`, "application/pdf", pdfData) + `,` +
+		file(`x／y∕ฟิลด์.pdf`, "application/pdf", pdfData) + `]}`
 	got := runStepsEnv(t, ticketRoute(t), chatEnv(ai), assistStep(body))
 	if got[0].Status != 200 {
 		t.Fatalf("got %d %s", got[0].Status, got[0].Body)
@@ -409,7 +412,7 @@ func TestAssistGivesTheProxyPlainFileNames(t *testing.T) {
 	for _, d := range docs {
 		names = append(names, d[:strings.Index(d, "=")])
 	}
-	if strings.Join(names, "|") != "สเปก.pdf|c.DOCX|ซ่อน.xlsx|file.pdf" {
+	if strings.Join(names, "|") != "สเปก.pdf|c.DOCX|ซ่อน.xlsx|file.pdf|ซ่อน.pdf|abcfdp.pdf|ฟิลด์.pdf" {
 		t.Errorf("filenames: %q", names)
 	}
 	if !strings.Contains(strings.Join(texts, "\n"), "file: ../../ลับ/สเปก") {

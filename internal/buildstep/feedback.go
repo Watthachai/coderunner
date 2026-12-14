@@ -534,11 +534,13 @@ function assistSystem(context«: AssistContext», unseen«: string[]»)«: strin
 }
 
 // assistFileName is the name a document goes to the AI under: the last part of the name
-// the browser sent, without control characters or leading dots, ending in its type's
-// extension. The name as sent goes only in the text beside it.
+// the browser sent (NFKC, split at any slash, lookalikes too), without control or format
+// characters (bidi marks among them) or leading dots and spaces, ending in its type's
+// extension. Thai marks stay. The name as sent goes only in the text beside it.
 function assistFileName(f«: AssistFile»)«: string» {
   const ext = ASSIST_EXTENSIONS[f.type] || "";
-  const base = (f.name.split(/[\\/]/).pop() || "").replace(/[\x00-\x1f\x7f]/g, "").replace(/^\.+/, "").trim().slice(0, 120);
+  const base = (f.name.normalize("NFKC").split(/[\\/\u2215\uff0f]/u).pop() || "")
+    .replace(/\p{C}/gu, "").trim().replace(/^[.\s]+/u, "").slice(0, 120).trim();
   const name = base || "file" + ext;
   return name.toLowerCase().endsWith(ext) ? name : name + ext;
 }
