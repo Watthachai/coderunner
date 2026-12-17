@@ -832,6 +832,10 @@ func (m *manager) runJob(ctx context.Context, job *domain.Job) {
 	if spec.Mode == "edit" && repoImage.Image == nil && buildstep.OlderServiceStatusSwitch(workDir) {
 		claudePrompt += switchUpgradePrompt
 	}
+	// CRN's current switch goes in before the agent too, so the app's tests run beside it.
+	if spec.Mode == "edit" && (repoImage.Image == nil || ownNext) {
+		refreshSwitch(workDir, log)
+	}
 
 	// The agent runs the app's own tests, so it works beside the widget this build ships:
 	// an edit that will carry the widget gets this CRN's before the agent starts, and again
@@ -944,6 +948,11 @@ func (m *manager) runJob(ctx context.Context, job *domain.Job) {
 		log.Info("feedback widget off")
 	default:
 		log.Info("no feedback widget: not asked for, and the project has none")
+	}
+
+	// The app's service-status switch is CRN's file: what ships is CRN's current one.
+	if repoImage.Image == nil || ownNext {
+		refreshSwitch(workDir, log)
 	}
 
 	// Scaffold a zero-setup runner (docker-compose + QUICKSTART) for DB-backed
@@ -1671,6 +1680,17 @@ func editPrompt(change string) string {
 		politeQuestions +
 		everyItem +
 		"Apply this change and keep everything else working:\n\n" + change
+}
+
+// refreshSwitch puts CRN's current service-status switch in place of the app's older
+// version 2 copy (buildstep.RefreshServiceStatusSwitch). An app keeping its older copy
+// still passes the release check, so a failure is logged, not fatal.
+func refreshSwitch(workDir string, log *slog.Logger) {
+	if n, err := buildstep.RefreshServiceStatusSwitch(workDir); err != nil {
+		log.Warn("service-status switch: CRN's current one not put in", "err", err)
+	} else if n > 0 {
+		log.Info("service-status switch: CRN's current one put in", "copies", n)
+	}
 }
 
 // switchUpgradePrompt asks for service-status switch version 2, which knows read-only.

@@ -33,7 +33,7 @@ func TestDeliveryGateRejectsAuthoredSuccess(t *testing.T) {
 	}
 }
 func TestDeliveryAssetsMatchRuntime(t *testing.T) {
-	for file, want := range map[string]string{"scripts/verify-delivery.mjs": deliveryVerifier, "assets/Dockerfile": productionDockerfile} {
+	for file, want := range map[string]string{"scripts/verify-delivery.mjs": deliveryVerifier, "assets/Dockerfile": productionDockerfile, "assets/service-status.mjs": serviceStatusSwitch} {
 		raw, err := os.ReadFile(filepath.Join("../../cmd/server/skillassets", file))
 		if err != nil {
 			t.Fatal(err)

@@ -22,7 +22,7 @@ export async function proxy(request: NextRequest) {
 export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"] };
 ```
 
-   The matcher must cover every page and every API route. Excluding an application path lets a suspended customer keep using it, or a read-only one change data. `allowWrites` lists the app's real sign-in and sign-out paths (a server action posts to its page's path) and nothing that creates, changes or deletes data.
+   The matcher must cover every page and every API route. Excluding an application path lets a suspended customer keep using it, or a read-only one change data. `allowWrites` lists the app's real sign-in and sign-out paths (a server action posts to its page's path) and nothing that creates, changes or deletes data. Do not list `/api/fitt-feedback`: the switch itself lets the 💬 widget's route (that path exactly) write while read-only, since feedback never changes the app's data, and refuses it like every route while suspended. CRN puts its current switch in place of the app's version 2 copy at every build.
 3. Add `app/api/health/route.ts` answering 200 `{ "ok": true }` without secrets or database details. It stays reachable while the app is suspended.
 4. Add `app/api/service-status/route.ts` for the read-only banner, importing from wherever step 1 put the switch:
 

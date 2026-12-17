@@ -16,13 +16,17 @@
 //   suspended  every route answers a 503 suspension page, except the exempt paths.
 //   read_only  every read (GET, HEAD, OPTIONS) is served; every other request is refused
 //              with 423 and the message, except the paths the app lists in allowWrites
-//              (its sign-in and sign-out, and any search or export it sends by POST).
+//              (its sign-in and sign-out, and any search or export it sends by POST)
+//              and the 💬 feedback route, /api/fitt-feedback exactly, which sends to the
+//              developer and never writes the app's data.
 //              public/fitt-service-status.js shows the message as a banner on every page.
 //
 // Customer data is never touched. Uses only fetch, so it runs on any Next.js runtime.
 
 export const SWITCH_VERSION = 2;
 export const EXEMPT_PATHS = ['/api/health', '/healthz', '/api/service-status'];
+// Written while read-only whatever the app lists; refused like every route while suspended.
+export const READ_ONLY_WRITES = ['/api/fitt-feedback'];
 const STATUSES = ['active', 'suspended', 'read_only'];
 const READS = ['GET', 'HEAD', 'OPTIONS'];
 const DEFAULT_MESSAGE = 'บริการถูกระงับชั่วคราว กรุณาติดต่อผู้ให้บริการ';
@@ -113,7 +117,7 @@ export async function serviceStatusResponse(request, options = {}) {
   if (EXEMPT_PATHS.includes(path)) return null;
   const { status, message } = await s.current();
   if (status === 'suspended') return suspendedResponse(message);
-  if (status === 'read_only' && !READS.includes(request.method) && !listed(path, allowWrites)) return readOnlyResponse(message, request);
+  if (status === 'read_only' && !READS.includes(request.method) && !READ_ONLY_WRITES.includes(path) && !listed(path, allowWrites)) return readOnlyResponse(message, request);
   return null;
 }
 

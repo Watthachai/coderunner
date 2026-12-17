@@ -189,6 +189,24 @@ test('while read-only, the sign-in and other listed writes go through, and nothi
   }
 });
 
+// 💬 (DV, 17 Dec 2026): a read-only app still takes feedback, which goes to DV and never
+// writes the app's data. Only the widget's own route, exactly; a suspended app refuses it.
+test('while read-only, the 💬 route goes through without the app listing it, and no path beside it', async () => {
+  const { fetchImpl } = fakeFetch([answer('read_only', readOnly)]);
+  const opts = { env: { ...env, FITT_LICENSE_KEY: 'fbl_ro6' }, fetchImpl };
+  assert.equal(await serviceStatusResponse(write('/api/fitt-feedback'), opts), null);
+  assert.equal(await serviceStatusResponse(write('/api/fitt-feedback?op=assist'), opts), null);
+  for (const path of ['/api/fitt-feedback/x', '/api/fitt-feedback/', '/api/fitt-feedbackX', '/api/fitt-feedback-x', '/api/fitt-feedback/..%2forders', '/api/fitt-feedback/../orders', '/API/fitt-feedback']) {
+    assert.equal((await serviceStatusResponse(write(path), opts))?.status, 423, path);
+  }
+});
+
+test('a suspended app refuses the 💬 route like every other', async () => {
+  const { fetchImpl } = fakeFetch([answer('suspended', 'ระงับ')]);
+  const res = await serviceStatusResponse(write('/api/fitt-feedback'), { env: { ...env, FITT_LICENSE_KEY: 'fbl_ro7' }, fetchImpl });
+  assert.equal(res?.status, 503);
+});
+
 test('a read-only answer from an unset message says read-only in Thai', async () => {
   const { fetchImpl } = fakeFetch([answer('read_only', '')]);
   const res = await serviceStatusResponse(write('/x'), { env: { ...env, FITT_LICENSE_KEY: 'fbl_ro4' }, fetchImpl });
