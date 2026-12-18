@@ -107,7 +107,9 @@ func TestBuiltinSkillShipsTheSystemLayout(t *testing.T) {
 	if !strings.Contains(builtinSkillBody, "`"+rel+"`") {
 		t.Errorf("SKILL.md does not list %s under Read what applies", rel)
 	}
-	for _, rule := range []string{"A-01", "A-02", "incoming/", "b02_", "modules/<code>/", "view, add, edit, delete", "BUILD_NOTES"} {
+	for _, rule := range []string{"A-01", "A-02", "incoming/", "b02_", "modules/<code>/", "view, add, edit, delete", "BUILD_NOTES",
+		// A module added later uses the data the system already keeps (2026-12-18 spec).
+		"Data the system already keeps", "unprefixed", "side table", "one running number", "เป็นเจ้าของ", "kept separate", "Shared data"} {
 		if !strings.Contains(body, rule) {
 			t.Errorf("%s does not cover %q", rel, rule)
 		}
