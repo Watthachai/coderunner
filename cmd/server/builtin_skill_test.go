@@ -109,7 +109,10 @@ func TestBuiltinSkillShipsTheSystemLayout(t *testing.T) {
 	}
 	for _, rule := range []string{"A-01", "A-02", "incoming/", "b02_", "modules/<code>/", "view, add, edit, delete", "BUILD_NOTES",
 		// A module added later uses the data the system already keeps (2026-12-18 spec).
-		"Data the system already keeps", "unprefixed", "side table", "one running number", "เป็นเจ้าของ", "kept separate", "Shared data"} {
+		"Data the system already keeps", "unprefixed", "side table", "one running number", "เป็นเจ้าของ", "kept separate", "Shared data",
+		// Using the owner's server functions is the one import across modules; without
+		// saying so, "does not import another module's folder" pushes a build to copy.
+		"except the owner's server functions"} {
 		if !strings.Contains(body, rule) {
 			t.Errorf("%s does not cover %q", rel, rule)
 		}
