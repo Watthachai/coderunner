@@ -97,10 +97,15 @@ func TestAModuleOfABuiltSystemIsAnEditWithItsPrototypeUnderIncoming(t *testing.T
 	if out.Name != "HR Payroll" {
 		t.Errorf("name = %q, want the base project's (the branch is the base's)", out.Name)
 	}
-	for _, want := range []string{"B-02", "สูตรการผลิต (BOM)", "ระบบโรงงานตัวอย่าง", "incoming/b-02/module.zip", "references/system-modules.md", "B-01 บุคคลและเงินเดือน"} {
+	for _, want := range []string{"B-02", "สูตรการผลิต (BOM)", "ระบบโรงงานตัวอย่าง", "incoming/b-02/module.zip", "references/system-modules.md", "B-01 บุคคลและเงินเดือน",
+		// The module uses what the system already keeps; it is not handed its own copy.
+		"Data the system already keeps", "use that table", "side table", "what the system does not keep yet"} {
 		if !strings.Contains(out.Change, want) {
 			t.Errorf("the module instruction lacks %q:\n%s", want, out.Change)
 		}
+	}
+	if strings.Contains(out.Change, "folder and tables") {
+		t.Errorf("the instruction still tells the module to make its own tables:\n%s", out.Change)
 	}
 	if items := buildstep.SplitChange(out.Change); len(items) != 1 {
 		t.Errorf("the instruction must stay one item, CRN split it into %d", len(items))
