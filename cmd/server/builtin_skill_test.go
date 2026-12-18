@@ -112,7 +112,9 @@ func TestBuiltinSkillShipsTheSystemLayout(t *testing.T) {
 		"Data the system already keeps", "unprefixed", "side table", "one running number", "เป็นเจ้าของ", "kept separate", "Shared data",
 		// Using the owner's server functions is the one import across modules; without
 		// saying so, "does not import another module's folder" pushes a build to copy.
-		"except the owner's server functions"} {
+		"except the owner's server functions",
+		// Shared data never skips A-02 (security review 2026-12-18).
+		"owner module's right", "Rights checked"} {
 		if !strings.Contains(body, rule) {
 			t.Errorf("%s does not cover %q", rel, rule)
 		}

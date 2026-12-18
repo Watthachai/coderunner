@@ -16,7 +16,7 @@ A system is one database. The module that came first owns what it keeps; a modul
 
 1. **List both sides before creating any table.** What the incoming module keeps: read its `docs/PRD.md` and its prototype's types and data files. What the system already keeps: every model in the Prisma schema, the unprefixed tables of a B-01 that was converted into the layout included.
 2. **Match by what a thing is in the business, not by its name.** A showroom list the company bills is its customer list; a film catalogue with stock in and out is its product list; an invoice is an invoice whichever screen issues it. Merge two things only when they are the same real-world thing: the same customer, the same item sold or stocked, the same legal document. A job order and a sales order are different things. When unsure, they are kept separate, and BUILD_NOTES says so and why.
-3. **Use what the system keeps.** The new module reads and writes the owner's table through the owner module's server functions where they exist, otherwise directly. Never a copy, never two tables kept in step.
+3. **Use what the system keeps.** The new module reads and writes the owner's table through the owner module's server functions where they exist, otherwise directly. Never a copy, never two tables kept in step. Rights stay in force on shared data: the new module's server actions check its own A-02 rights as always, it reads only the owner's records its screens need, and editing or deleting a record another module owns also needs the acting user's owner module's right for that action. Going to the owner's table directly never skips these checks.
 4. **Extra fields go in a side table of the new module.** When the new module needs fields the owner's table lacks (a tax ID, credit terms, a unit of measure), it keeps them in its own prefixed side table linked one-to-one to the owner's row (for example `b02_customer_terms`, keyed by the owner's id). The owner's tables, screens and migrations stay exactly as they are.
 5. **One document series per kind.** Tax invoices, receipts, credit notes and debit notes carry one running number across the company. When an earlier module already issues one of them, the new module issues it into the same table and the same numbering.
 6. **What a PRD claims to own covers only what the system does not keep yet.** A module's PRD may say it owns things (`เป็นเจ้าของ \`contact\`, \`product\``, "owns …"), and a marketplace module's PRD says that ownership is a requirement. That describes the module on its own; inside a system, what earlier modules keep wins.
@@ -42,7 +42,7 @@ The delivery checks (`delivery-checks.md`) cover the system as a whole: the menu
 
 When a module was added, BUILD_NOTES also gets a "Shared data" table, one row per thing the new module uses that the system already kept:
 
-| Thing | Owner module and table | How the new module uses it | Side table |
-|---|---|---|---|
+| Thing | Owner module and table | How the new module uses it | Side table | Rights checked |
+|---|---|---|---|---|
 
 Under it, list the things kept separate though they looked alike, each with the reason.

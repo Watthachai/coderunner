@@ -122,7 +122,9 @@ func moduleChange(sys *systemPayload, zip string) string {
 		"- Otherwise add module " + code + " with its own route segment and folder, and tables only for what the system does not keep yet; give it its entry in the module menu (A-01) and in users and rights (A-02).\n" +
 		"- Before you create any table, use the data the system already keeps: list what module " + code + " keeps (its PRD, its prototype's types and data) and what the system's Prisma schema already holds, and match them by what they are in the business. " +
 		"Where the system already keeps a thing (customers, products, staff, documents), use that table, with a side table of " + code + "'s own for fields it lacks. " +
-		"Ownership the module's PRD claims covers only what the system does not keep yet. The reference's \"Data the system already keeps\" section says how.\n" +
+		"Ownership the module's PRD claims covers only what the system does not keep yet. " +
+		"Rights stay in force on shared data: " + code + "'s actions check " + code + "'s own rights, and editing or deleting a record another module owns also needs the owner module's right for that action. " +
+		"The reference's \"Data the system already keeps\" section says how.\n" +
 		"- Leave every other module's screens, routes and tables as they are.\n" +
 		"- Delete " + path.Dir(zip) + " when the module is in place; CRN removes incoming/ before it commits in any case.\n"
 }
