@@ -32,6 +32,9 @@ type ImageLabels struct {
 	// DBMode is how the image reaches its database (ReadDBMode): set only for
 	// "external-tls-only", labelled fitt.db.mode; empty labels nothing.
 	DBMode string
+	// AppVersion is the app's version (ReadAppVersion), labelled fitt.crn.app_version so
+	// DV can read it from the image; empty labels nothing.
+	AppVersion string
 }
 
 // Map is the labels as docker build takes them. A build pushed without a commit
@@ -52,6 +55,9 @@ func (l ImageLabels) Map() map[string]string {
 	}
 	if l.DBMode != "" {
 		m["fitt.db.mode"] = l.DBMode
+	}
+	if l.AppVersion != "" {
+		m["fitt.crn.app_version"] = l.AppVersion
 	}
 	return m
 }

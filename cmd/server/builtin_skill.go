@@ -76,6 +76,9 @@ var deliveryVerifier string
 //go:embed skillassets/references/system-modules.md
 var refSystemModules string
 
+//go:embed skillassets/references/app-version.md
+var refAppVersion string
+
 var builtinSkillFiles = map[string]string{
 	"references/auth-and-bootstrap.md": refAuthBootstrap,
 	"references/delivery-checks.md":    refDeliveryChecks,
@@ -90,6 +93,7 @@ var builtinSkillFiles = map[string]string{
 	"references/prisma-setup.md":       refPrismaSetup,
 	"references/test-cases.md":         refTestCases,
 	"references/system-modules.md":     refSystemModules,
+	"references/app-version.md":        refAppVersion,
 	"assets/Dockerfile":                assetDockerfile,
 	"assets/.dockerignore":             assetDockerignore,
 }

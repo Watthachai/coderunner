@@ -850,6 +850,19 @@ func (m *manager) runJob(ctx context.Context, job *domain.Job) {
 		}
 	}
 
+	// The app's version (DV, 18 Dec 2026) is CRN's file: the agent works beside this build's,
+	// and an edit of an app that does not show it yet is asked to.
+	appVer, appVerFrom := appVersionFor(spec.AppVersion, workDir, time.Now())
+	stamp := buildstep.AppVersion{Version: appVer, Build: job.BuildNo, BuiltAt: time.Now()}
+	if err := buildstep.WriteAppVersion(workDir, stamp); err != nil {
+		log.Warn("app version: not in place before the agent; CRN puts it in after", "err", err)
+	}
+	log.Info("app version", "app_version", appVer, "from", appVerFrom)
+	m.publishText(job.ID, appVersionNote(stamp, appVerFrom))
+	if spec.Mode == "edit" && (repoImage.Image == nil || ownNext) && !buildstep.ShowsAppVersion(workDir) {
+		claudePrompt += appVersionPrompt
+	}
+
 	// --- run Claude Code (optional) ---
 	var result domain.RunResult
 	if m.runClaude {
@@ -953,6 +966,12 @@ func (m *manager) runJob(ctx context.Context, job *domain.Job) {
 	// The app's service-status switch is CRN's file: what ships is CRN's current one.
 	if repoImage.Image == nil || ownNext {
 		refreshSwitch(workDir, log)
+	}
+	// So is its version, whatever the agent left in it; built_at is now, near the image.
+	stamp.BuiltAt = time.Now()
+	if err := buildstep.WriteAppVersion(workDir, stamp); err != nil {
+		m.finishFailed(ctx, job, "app version: "+err.Error(), meta)
+		return
 	}
 
 	// Scaffold a zero-setup runner (docker-compose + QUICKSTART) for DB-backed
@@ -1451,7 +1470,7 @@ func (m *manager) buildAndPushImage(ctx context.Context, workDir string, spec pa
 		}
 		appTag = buildstep.CommitImageTag(m.registryFor(job), spec.Name, job.ProjectID.String(), commitSHA)
 		dockerfile, buildArgs = repo.Image.Dockerfile, repo.Image.BuildArgs(commitSHA)
-		labels = repoImageLabels(job, commitSHA, repo.Image)
+		labels = repoImageLabels(job, commitSHA, buildstep.ReadAppVersion(buildDir), repo.Image)
 		if m.registryFor(job) != "" && (gate != nil || m.helperPushes(job)) {
 			digest, found, err := m.commitImageInRegistry(ctx, appTag)
 			if err != nil {
@@ -1761,17 +1780,21 @@ func imageLabels(workDir string, job *domain.Job, commitSHA string) (map[string]
 	return buildstep.ImageLabels{
 		ProjectID: job.ProjectID.String(), JobID: job.ID.String(), Commit: commitSHA,
 		BuildNo: job.BuildNo, Schedule: schedule, RuntimeSHA256: runtimeSHA, DBMode: dbMode,
+		AppVersion: buildstep.ReadAppVersion(workDir),
 	}.Map(), nil
 }
 
 // repoImageLabels are the labels CRN adds to an image built with the repository's own
 // Dockerfile: project and build, and the commit when no build argument carries it to the
 // Dockerfile. None of CRN's run-anywhere labels: CRN did not write or check that app's runtime.
-func repoImageLabels(job *domain.Job, commitSHA string, img *buildstep.RepoImage) map[string]string {
+func repoImageLabels(job *domain.Job, commitSHA, appVersion string, img *buildstep.RepoImage) map[string]string {
 	labels := map[string]string{
 		"fitt.crn.project_id": job.ProjectID.String(),
 		"fitt.crn.job_id":     job.ID.String(),
 		"fitt.crn.build_no":   strconv.Itoa(job.BuildNo),
+	}
+	if appVersion != "" {
+		labels["fitt.crn.app_version"] = appVersion
 	}
 	if img.RevisionBuildArg == "" {
 		labels["org.opencontainers.image.revision"] = commitSHA
@@ -2660,6 +2683,9 @@ type payloadSpec struct {
 	// System is the customer system this build is a module of (system.go); nil
 	// for a project that builds on its own. systemPlan turns it into the build.
 	System *systemPayload
+	// AppVersion is the request's "app_version" (ปี.เดือน.feature.function); "" when it
+	// named none, and the build keeps the previous build's (appVersionFor).
+	AppVersion string
 }
 
 // ingestPayload mirrors the FBD -> CRN ingest body (api.ingestBody). Only the
@@ -2691,6 +2717,8 @@ type ingestPayload struct {
 	Attachments []domain.Attachment `json:"attachments"`
 	// System is the customer system block of a "system_module" job (system.go).
 	System *systemPayload `json:"system"`
+	// AppVersion is the app's version this build ships (DV, 18 Dec 2026).
+	AppVersion string `json:"app_version"`
 }
 
 // zipDialAllowed reports whether downloadZip may connect to a resolved dial
@@ -2782,6 +2810,11 @@ func parsePayload(payload json.RawMessage, logger *slog.Logger) payloadSpec {
 	var spec payloadSpec
 	spec.Name = p.Name
 	spec.FeedbackWidget = p.FeedbackWidget
+	if buildstep.ValidAppVersion(p.AppVersion) {
+		spec.AppVersion = p.AppVersion
+	} else if p.AppVersion != "" {
+		logger.Warn("app_version is not year.month.feature.function; the build keeps the previous one", "app_version", p.AppVersion)
+	}
 	spec.Idea = p.Idea
 	spec.BRD = p.BRD
 	spec.PRD = p.PRD

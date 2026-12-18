@@ -82,6 +82,27 @@ export function switchVerdict(wanted, { homeStatus, homeBody, healthStatus, page
   }
   return homeStatus >= 500 ? `An active app must work normally (got ${homeStatus} on /)` : null;
 }
+// The app's version (references/app-version.md, DV 18 Dec 2026): CRN writes app-version.json
+// at every build, and the page a visitor lands on (after any sign-in redirect) shows
+// "เวอร์ชัน <version> · build <build>" from it. The text is read as a visitor sees it: React's
+// comment markers, tags and scripts (the page's data, not its text) are dropped first.
+export const APP_VERSION = /^(?:[0-9]|[1-9][0-9])\.(?:[1-9]|1[0-2])\.(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})$/;
+export async function readAppVersion(cwd) {
+  const raw = await fs.readFile(path.join(cwd, 'app-version.json'), 'utf8').catch(e => { if (e.code === 'ENOENT') return null; throw e; });
+  if (raw === null) return null;
+  let stamp;
+  try { stamp = JSON.parse(raw); } catch { stamp = null; }
+  if (!APP_VERSION.test(stamp?.version ?? '') || !Number.isInteger(stamp?.build) || stamp.build < 1) throw new Error("app-version.json is CRN's file, written at every build: never write or edit it (references/app-version.md)");
+  return stamp;
+}
+export function versionVerdict(pageHtml, stamp) {
+  if (!stamp) return null;
+  const text = String(pageHtml ?? '').replace(/<!--[\s\S]*?-->/g, '').replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]*>/g, ' ')
+    .replace(/&middot;|&#183;|&#xb7;/gi, '·').replace(/&nbsp;|&#160;|&#xa0;/gi, ' ').replace(/\s+/g, ' ');
+  const escape = v => String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const shown = new RegExp(`(?:^|[^0-9.])เวอร์ชัน ?${escape(stamp.version)} ?· ?build ?${stamp.build}(?![0-9])`);
+  return shown.test(text) ? null : `Every page, the sign-in page too, must show "เวอร์ชัน ${stamp.version} · build ${stamp.build} · <build date>" at the bottom, read from app-version.json (references/app-version.md)`;
+}
 // The run-anywhere rules (references/runs-anywhere.md): the customer image must work
 // with a read-only root filesystem, writing only /tmp and the uploads directory, and
 // without any Linux capability — on a customer's hardened server and on Cloud Run.
@@ -354,6 +375,8 @@ export async function verify(cwd = process.cwd(), dockerfile = fileURLToPath(new
     if (![22, 24].includes(Number(process.versions.node.split('.')[0]))) throw new Error('Delivery verification requires Node 22 or 24 LTS; select it with CRN_VERIFY_NODE or PATH');
     const read = async f => JSON.parse(await fs.readFile(path.join(cwd, f), 'utf8'));
     const contract = await read('crn-delivery.json'), pkg = await read('package.json'), lock = await read('package-lock.json');
+    const stamp = await readAppVersion(cwd);
+    if (stamp) receipt.app_version = stamp.version;
     const docs = {};
     for (const file of ['BUILD_NOTES.md', 'TEST_CASES.md', 'PORT_CHECKLIST.md']) docs[file] = await fs.readFile(path.join(cwd, file), 'utf8');
     validateContract(contract, pkg, lock, docs);
@@ -603,6 +626,10 @@ export async function verify(cwd = process.cwd(), dockerfile = fileURLToPath(new
       }
       receipt.checks.push({ name: `suspension switch while ${wanted}`, passed: !verdict });
       if (verdict) throw new Error(verdict);
+      if (wanted === 'active' && stamp) {
+        const shown = versionVerdict(await (await fetch(switchBase, { signal: AbortSignal.timeout(15000) })).text(), stamp);
+        check('app version on the page', !shown, shown);
+      }
       await run(`stop customer image while ${wanted}`, 'docker', ['rm', '-f', switchName]);
       containers.delete(switchName);
     }

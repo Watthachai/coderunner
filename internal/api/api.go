@@ -1198,16 +1198,22 @@ type editProjectBody struct {
 	Rehearsal bool `json:"rehearsal,omitempty"`
 	// Attachments are pictures for the agent to look at (docs/edit-attachments.md).
 	Attachments []attach.Input `json:"attachments,omitempty"`
+	// AppVersion is the app's version for this build, ปี.เดือน.feature.function such as
+	// 6.12.1.0 (DV, 18 Dec 2026); absent keeps the previous build's (buildstep.AppVersionFile).
+	AppVersion string `json:"app_version,omitempty"`
 }
 
 // editPayload is the edit build payload the jobs layer decodes: mode=edit routes
 // runJob down the clone/pull + edit path; name reproduces the same branch slug
 // as the build. Pictures are named in it, never held: domain.Attachment keeps
 // its Data out of JSON.
-func editPayload(change, name string, feedbackWidget *bool, pictures []domain.Attachment) ([]byte, error) {
+func editPayload(change, name string, feedbackWidget *bool, pictures []domain.Attachment, appVersion string) ([]byte, error) {
 	p := map[string]any{"mode": "edit", "change": change, "name": name}
 	if feedbackWidget != nil {
 		p["feedback_widget"] = *feedbackWidget
+	}
+	if appVersion != "" {
+		p["app_version"] = appVersion
 	}
 	if len(pictures) > 0 {
 		p["attachments"] = pictures
@@ -1249,6 +1255,10 @@ func (s *server) handleEditProject(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, http.StatusBadRequest, "change is required")
 		return
 	}
+	if body.AppVersion != "" && !buildstep.ValidAppVersion(body.AppVersion) {
+		s.writeError(w, r, http.StatusBadRequest, "app_version must be year.month.feature.function, e.g. 6.12.1.0 (the last digit of the year, the month 1-12)")
+		return
+	}
 	pictures, err := attach.Decode(body.Attachments, buildstep.EnvelopeItemNumbers(body.Change))
 	if err != nil {
 		s.writeError(w, r, http.StatusBadRequest, err.Error())
@@ -1278,7 +1288,7 @@ func (s *server) handleEditProject(w http.ResponseWriter, r *http.Request) {
 	opts.Rehearsal = body.Rehearsal
 	opts.Attachments = pictures
 
-	payload, err := editPayload(body.Change, project.Name, body.FeedbackWidget, pictures)
+	payload, err := editPayload(body.Change, project.Name, body.FeedbackWidget, pictures, body.AppVersion)
 	if err != nil {
 		s.logger.Error("marshal edit payload failed", "err", err, "project_id", projectID)
 		s.writeError(w, r, http.StatusInternalServerError, "could not encode payload")

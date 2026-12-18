@@ -15,6 +15,7 @@ A build is one unattended job with a bounded implement → verify → repair loo
 - `references/delivery-checks.md`: executable validation contract and bounded repair. Required on every build and edit.
 - `references/service-status.md`: the FITT Billing switch (suspended and read-only), the health and service-status routes, and the read-only banner. Required on every build and edit.
 - `references/runs-anywhere.md`: one image for a customer's server and for Cloud Run — uploads, scheduled work, shared state, request length, declared environment (`crn.runtime.json`). Required on every build and edit.
+- `references/app-version.md`: the version line at the bottom of every page, from the `app-version.json` CRN writes at every build. Required on every build and edit.
 - `references/test-cases.md`: requirement-linked customer acceptance instructions. Keep results not actually executed blank.
 - `references/system-modules.md`: a customer system of several FITT Builder modules (B-01, B-02, …) in one app — the module menu (A-01), users and rights per module (A-02), each module's routes, folder and tables. Required when the prompt says SYSTEM or the change adds or updates a module.
 
