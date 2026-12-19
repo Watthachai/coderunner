@@ -100,6 +100,8 @@ func TestAModuleOfABuiltSystemIsAnEditWithItsPrototypeUnderIncoming(t *testing.T
 	for _, want := range []string{"B-02", "สูตรการผลิต (BOM)", "ระบบโรงงานตัวอย่าง", "incoming/b-02/module.zip", "references/system-modules.md", "B-01 บุคคลและเงินเดือน",
 		// The module uses what the system already keeps; it is not handed its own copy.
 		"Data the system already keeps", "use that table", "side table", "what the system does not keep yet",
+		// An app that already has sections of its own: each becomes the listed module it is.
+		"already has sections of its own",
 		// Shared data is no way around A-02: editing another module's record needs that module's right.
 		"owner module's right"} {
 		if !strings.Contains(out.Change, want) {

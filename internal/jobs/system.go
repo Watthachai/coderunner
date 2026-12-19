@@ -117,7 +117,8 @@ func moduleChange(sys *systemPayload, zip string) string {
 		menu(sys, "← this request") + "\n" +
 		"Module " + code + "'s FITT Builder prototype is the zip at " + zip + ". Extract it in that folder, read its docs/BRD.md and docs/PRD.md, " +
 		"and put the module in the system as the fitt-build skill's " + systemReference + " describes:\n" +
-		"- If the repository is not in the system layout yet (one app, no module menu), convert it first without changing any existing screen, route, table, account or migration: the existing app becomes module B-01.\n" +
+		"- If the repository is not in the system layout yet (one app, no module menu), convert it first without changing any existing screen, route, table, account or migration: the existing app becomes module B-01. " +
+		"If the app already has sections of its own that the module list names (matched by meaning), each section becomes that listed module, keeping its routes, folder, tables and label.\n" +
 		"- If module " + code + " is already in the system, update it to match the prototype: change only what differs, keep its data and migration history.\n" +
 		"- Otherwise add module " + code + " with its own route segment and folder, and tables only for what the system does not keep yet; give it its entry in the module menu (A-01) and in users and rights (A-02).\n" +
 		"- Before you create any table, use the data the system already keeps: list what module " + code + " keeps (its PRD, its prototype's types and data) and what the system's Prisma schema already holds, and match them by what they are in the business. " +

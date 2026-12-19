@@ -116,7 +116,9 @@ func TestBuiltinSkillShipsTheSystemLayout(t *testing.T) {
 		// Shared data never skips A-02 (security review 2026-12-18).
 		"owner module's right", "Rights checked",
 		// Consult modules C-01, … are modules like B, listed in a Consult group (2026-12-19).
-		"C-01", "c01_", "Consult"} {
+		"C-01", "c01_", "Consult",
+		// Converting an app that already has its own sections (2026-12-19, FITT BSA).
+		"already has sections of its own", "keeps the label"} {
 		if !strings.Contains(body, rule) {
 			t.Errorf("%s does not cover %q", rel, rule)
 		}
