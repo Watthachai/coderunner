@@ -36,7 +36,9 @@ type systemSpec struct {
 	Modules       []systemModule `json:"modules"`
 }
 
-var moduleCode = regexp.MustCompile(`^B-\d{2}$`)
+// A module is B-NN, or C-NN for a consult module (a module like any other,
+// numbered on its own and listed after the B modules).
+var moduleCode = regexp.MustCompile(`^[BC]-\d{2}$`)
 
 // validateSystem checks a system block against the request's project and
 // returns the base project — where the job is queued.
@@ -45,7 +47,7 @@ func validateSystem(s *systemSpec, projectID uuid.UUID) (uuid.UUID, error) {
 		return uuid.Nil, errors.New("system: id and name are required")
 	}
 	if !moduleCode.MatchString(s.Module.Code) {
-		return uuid.Nil, fmt.Errorf("system: module code %q is not B-NN", s.Module.Code)
+		return uuid.Nil, fmt.Errorf("system: module code %q is not B-NN or C-NN", s.Module.Code)
 	}
 	base, err := uuid.Parse(s.BaseProjectID)
 	if err != nil || base == uuid.Nil {
@@ -55,7 +57,7 @@ func validateSystem(s *systemSpec, projectID uuid.UUID) (uuid.UUID, error) {
 	var self, hasBase bool
 	for _, m := range s.Modules {
 		if !moduleCode.MatchString(m.Code) || seen[m.Code] {
-			return uuid.Nil, fmt.Errorf("system: module code %q is not B-NN or repeats", m.Code)
+			return uuid.Nil, fmt.Errorf("system: module code %q is not B-NN or C-NN, or repeats", m.Code)
 		}
 		seen[m.Code] = true
 		id, err := uuid.Parse(m.ProjectID)

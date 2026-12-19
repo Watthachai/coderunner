@@ -181,10 +181,30 @@ func TestIngestRefusesABaseOfAnotherOrg(t *testing.T) {
 	}
 }
 
+// A consult module (C-01, …) is a module like any other: queued on the base project.
+func TestIngestQueuesAConsultModuleOnTheBaseProject(t *testing.T) {
+	c := newSystemCase()
+	base, module := uuid.New(), uuid.New()
+	c.store.projects[base] = &domain.Project{ID: base, OrgID: c.org, Name: "OKR"}
+	w := c.post(t, ingest(c.org, module, "NeuroSelling", system(base, module, "C-01")))
+	if w.Code != 202 {
+		t.Fatalf("ingest: %d %s", w.Code, w.Body.String())
+	}
+	if got := c.jobs.queued[0]; got.project != base {
+		t.Errorf("C-01's job on %s, want on the base project %s", got.project, base)
+	}
+	var reply map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &reply)
+	if reply["module"] != "C-01" {
+		t.Errorf("reply module = %v, want C-01", reply["module"])
+	}
+}
+
 func TestIngestRefusesABadSystemBlock(t *testing.T) {
 	base, module := uuid.New(), uuid.New()
 	cases := map[string]func(map[string]any){
 		"bad module code": func(s map[string]any) { s["module"] = map[string]any{"code": "X-2", "name": "x"} },
+		"another letter":  func(s map[string]any) { s["module"] = map[string]any{"code": "D-01", "name": "x"} },
 		"base not a uuid": func(s map[string]any) { s["base_project_id"] = "nope" },
 		"project not in the menu": func(s map[string]any) {
 			s["modules"] = []map[string]any{{"code": "B-01", "name": "บุคคล", "project_id": base.String()}}

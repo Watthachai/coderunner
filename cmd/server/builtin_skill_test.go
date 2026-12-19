@@ -114,7 +114,9 @@ func TestBuiltinSkillShipsTheSystemLayout(t *testing.T) {
 		// saying so, "does not import another module's folder" pushes a build to copy.
 		"except the owner's server functions",
 		// Shared data never skips A-02 (security review 2026-12-18).
-		"owner module's right", "Rights checked"} {
+		"owner module's right", "Rights checked",
+		// Consult modules C-01, … are modules like B, listed in a Consult group (2026-12-19).
+		"C-01", "c01_", "Consult"} {
 		if !strings.Contains(body, rule) {
 			t.Errorf("%s does not cover %q", rel, rule)
 		}
