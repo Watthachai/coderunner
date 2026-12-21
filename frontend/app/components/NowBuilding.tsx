@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { BuildingJob, BuildTrace, FeedEvent } from "../lib/types";
+import Link from "next/link";
+import type { BuildingJob, BuildTrace, FeedEvent, ProjectRow } from "../lib/types";
 import { crnFetch, jobCancelUrl } from "../lib/config";
 import { useJobStream } from "../lib/useJobStream";
 import { useTick } from "../lib/useTick";
@@ -9,13 +10,7 @@ import { formatElapsed, formatDuration, formatRelative } from "../lib/format";
 import { claudeLabel } from "../lib/modelLabel";
 import { PhasePipeline, phaseRank } from "./PhaseTrack";
 import { BuildConsole } from "./BuildConsole";
-import { SpanGraph, traceNodeStates } from "./TraceSpanGraph";
-
-const OUTCOME_COLOR: Record<string, string> = {
-  done: "var(--done)",
-  failed: "var(--error)",
-  cancelled: "var(--fg-dim)",
-};
+import { buildKind, deliveredLabel, traceSteps, whenLabel } from "../lib/lastBuild";
 
 // Derived readouts for the telemetry HUD, computed once per event batch.
 interface Telemetry {
@@ -175,77 +170,169 @@ function BuildingCard({ job, nowMs }: { job: BuildingJob; nowMs: number }) {
   );
 }
 
-// The idle console. When nothing is building, the reactor stays lit and the
-// console holds the last finished build's trace on screen — "armed" and ready
-// for the next build or an incoming edit-request API call, rather than snapping
-// to a blank standby.
+// The idle console (fitt-builder, 21 Dec 2026): one line says the runner is idle, and the
+// last finished build is what the panel shows — what it was, where its time went, what it
+// cost and delivered — with the three before it underneath.
+const PILL_TONE: Record<string, string> = {
+  done: "var(--done)",
+  failed: "var(--error)",
+  cancelled: "var(--fg-dim)",
+};
+
+function OutcomePill({ outcome }: { outcome: string }) {
+  const tone = PILL_TONE[outcome] ?? "var(--fg-dim)";
+  return (
+    <span className="lb-pill" style={{ color: tone }}>
+      <i aria-hidden />
+      {outcome}
+    </span>
+  );
+}
+
+function firstLine(s: string): string {
+  return s.split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
+}
+
+function LastBuildCard({ trace, name, nowMs }: { trace: BuildTrace; name: string; nowMs: number }) {
+  const steps = traceSteps(trace);
+  const kind = buildKind(trace);
+  const done = trace.outcome === "done";
+  const ended = trace.finished_at ?? trace.created_at;
+  const model = claudeLabel(trace.claude_model, trace.claude_effort);
+  const error = firstLine(trace.error_msg);
+  const projectHref = `/projects/${trace.project_id}`;
+
+  return (
+    <article className={`lb${done ? "" : ` lb--${trace.outcome === "cancelled" ? "cancelled" : "failed"}`}`}>
+      <div className="lb-row1">
+        <span className="lb-eyebrow">last build</span>
+        <OutcomePill outcome={trace.outcome} />
+      </div>
+      <div className="lb-proj">
+        <span className="lb-name">{name}</span>
+        <span className="lb-no">#{trace.build_no}</span>
+      </div>
+      <div className="lb-what">
+        <span className={`lb-chip lb-chip--${kind.tone}`}>{kind.label}</span>
+        <span>
+          {done ? "finished" : "stopped"} {whenLabel(ended, nowMs)} · {formatRelative(ended, nowMs)}
+        </span>
+        <code>{trace.project_id.slice(0, 8)}</code>
+      </div>
+
+      {steps.length > 0 ? (
+        <div className="lb-tl">
+          <div className="lb-bar" aria-hidden>
+            {steps.map((s) => (
+              <span
+                key={s.key}
+                className={`lb-seg lb-seg--${s.state}`}
+                style={s.seconds != null && s.seconds > 0 ? { flex: `${s.seconds} 1 8px` } : { flex: "0 0 8px" }}
+              />
+            ))}
+          </div>
+          <ol className="lb-steps">
+            {steps.map((s, i) => (
+              <li key={s.key} className={`lb-step lb-step--${s.state}`}>
+                <i className="lb-n">{i + 1}</i>
+                <b>{s.label}</b>
+                <span>{s.detail}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+
+      {!done && error ? (
+        <div className="lb-err">
+          {error}
+          <em>first line of the error · full output under Open log</em>
+        </div>
+      ) : null}
+
+      <div className="lb-hud">
+        <div>
+          <span className="lb-hud-label">duration</span>
+          <strong>{formatDuration(trace.started_at, trace.finished_at)}</strong>
+        </div>
+        <div>
+          <span className="lb-hud-label">cost</span>
+          <strong>${trace.cost_usd.toFixed(2)}</strong>
+        </div>
+        <div>
+          <span className="lb-hud-label">model</span>
+          <strong>{model || "—"}</strong>
+        </div>
+        <div>
+          <span className="lb-hud-label">delivered</span>
+          <strong>{deliveredLabel(trace)}</strong>
+        </div>
+      </div>
+
+      <div className="lb-foot">
+        <code>
+          {trace.commit_sha
+            ? `commit ${trace.commit_sha.slice(0, 7)}${trace.branch ? ` → ${trace.branch}` : ""}`
+            : "no commit"}
+        </code>
+        {done ? (
+          <Link className="lb-btn lb-btn--go" href={projectHref}>
+            open project
+          </Link>
+        ) : (
+          <Link className="lb-btn lb-btn--log" href={`${projectHref}#build-history`}>
+            open log
+          </Link>
+        )}
+      </div>
+    </article>
+  );
+}
+
 function IdleConsole({
   queued,
-  lastTrace,
+  traces,
+  names,
   nowMs,
 }: {
   queued: number;
-  lastTrace: BuildTrace | null;
+  traces: BuildTrace[];
+  names: Map<string, string>;
   nowMs: number;
 }) {
-  const outcomeColor = lastTrace
-    ? (OUTCOME_COLOR[lastTrace.outcome] ?? "var(--fg-dim)")
-    : "var(--fg-dim)";
+  const [last, ...earlier] = traces;
+  const nameOf = (t: BuildTrace) => names.get(t.project_id) || t.project_id.slice(0, 8);
 
   return (
-    <div className={`standby${lastTrace ? " standby--armed" : ""}`}>
-      <div className="reactor" aria-hidden="true">
-        <span className="reactor-core" />
-        <span className="reactor-ring" />
-      </div>
-      <p className="standby-title">
-        {lastTrace ? "ARMED · awaiting request" : "STANDBY · systems nominal"}
-      </p>
-      <p className="standby-sub">
-        {queued > 0
-          ? `${queued} ${queued === 1 ? "build" : "builds"} holding in the queue`
-          : lastTrace
-            ? "Console idle — ready for the next build or an edit request."
-            : "No builds in flight. Console is armed and idle."}
+    <div className="lb-idle">
+      <p className="lb-status">
+        <span className="lb-status-dot" aria-hidden />
+        <b>Idle</b>
+        <span>
+          {queued > 0
+            ? `— ${queued} ${queued === 1 ? "build" : "builds"} waiting in the queue`
+            : "— queue empty, ready for the next build or edit request"}
+        </span>
       </p>
 
-      {lastTrace ? (
-        <div className="idle-last">
-          <div className="idle-last-head">
-            <span className="bc-eyebrow">last build</span>
-            <span className="idle-last-proj">
-              {lastTrace.project_id.slice(0, 8)} #{lastTrace.build_no}
-            </span>
-            <span
-              className="pill"
-              style={{ color: outcomeColor, borderColor: outcomeColor }}
-            >
-              <span
-                className="pill-dot"
-                style={{ background: outcomeColor }}
-                aria-hidden
-              />
-              {lastTrace.outcome}
-            </span>
-            <span className="idle-last-rel">
-              {formatRelative(
-                lastTrace.finished_at ?? lastTrace.created_at,
-                nowMs,
-              )}
-            </span>
-          </div>
-          <SpanGraph states={traceNodeStates(lastTrace)} compact />
-          <div className="idle-last-meta">
-            {lastTrace.commit_sha ? (
-              <code>commit {lastTrace.commit_sha.slice(0, 7)}</code>
-            ) : (
-              <span>no commit</span>
-            )}
-            {lastTrace.branch ? <code>{lastTrace.branch}</code> : null}
-            <span>
-              {formatDuration(lastTrace.started_at, lastTrace.finished_at)}
-            </span>
-          </div>
+      {last ? <LastBuildCard trace={last} name={nameOf(last)} nowMs={nowMs} /> : null}
+
+      {earlier.length > 0 ? (
+        <div className="lb-earlier">
+          <span className="lb-eyebrow">earlier</span>
+          {earlier.map((t) => (
+            <Link key={t.job_id} className="lb-er" href={`/projects/${t.project_id}#build-history`}>
+              <span className="lb-er-name">
+                {nameOf(t)}
+                <small>#{t.build_no}</small>
+              </span>
+              <span>
+                <OutcomePill outcome={t.outcome} />
+              </span>
+              <span className="lb-er-when">{whenLabel(t.finished_at ?? t.created_at, nowMs)}</span>
+              <span className="lb-er-cost">${t.cost_usd.toFixed(2)}</span>
+            </Link>
+          ))}
         </div>
       ) : null}
     </div>
@@ -255,13 +342,17 @@ function IdleConsole({
 export function NowBuilding({
   building,
   queued,
-  lastTrace = null,
+  traces = [],
+  projects = [],
 }: {
   building: BuildingJob[];
   queued: number;
-  lastTrace?: BuildTrace | null;
+  // The latest finished builds, newest first: the first is the idle console's card.
+  traces?: BuildTrace[];
+  projects?: ProjectRow[];
 }) {
   const nowMs = useTick(1000);
+  const names = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
 
   return (
     <section className="panel panel--hero">
@@ -271,7 +362,7 @@ export function NowBuilding({
       </header>
 
       {building.length === 0 ? (
-        <IdleConsole queued={queued} lastTrace={lastTrace} nowMs={nowMs} />
+        <IdleConsole queued={queued} traces={traces} names={names} nowMs={nowMs} />
       ) : (
         <div className="bc-list">
           {building.map((j) => (

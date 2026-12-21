@@ -22,9 +22,8 @@ import { ClaudeAuthBanner, ClaudeAuthChip } from "./components/ClaudeAuth";
 
 export default function Home() {
   const { data, error, loading } = useDashboard(2500);
-  // Most recent finished build, to keep the idle console "armed" after done.
-  const { traces } = useTraces(1);
-  const lastTrace = traces[0] ?? null;
+  // The last finished build and the three before it, for the idle console.
+  const { traces } = useTraces(4);
 
   const conn = error ? "down" : loading ? "wait" : "live";
   const connLabel = error ? "disconnected" : loading ? "connecting" : "live";
@@ -74,7 +73,8 @@ export default function Home() {
         <NowBuilding
           building={data?.building ?? []}
           queued={data?.vitals?.queued ?? 0}
-          lastTrace={lastTrace}
+          traces={traces}
+          projects={data?.projects ?? []}
         />
         <QueuePanel queue={data?.queue ?? []} />
       </div>

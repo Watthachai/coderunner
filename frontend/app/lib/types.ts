@@ -172,10 +172,27 @@ export interface BuildTrace {
   // and for builds that reused a cached image.
   claude_model?: string;
   claude_effort?: string;
+  // When each step started (its build_phase events); [] for a trace without any.
+  marks?: TraceMark[];
+  // The module a system build added ("B-02"); "" otherwise.
+  module_code?: string;
+  // The image the build named (its docker tag), whatever its outcome.
+  image_ref?: string;
+  // The last callback FTC DV got for the build: what it said, FTC DV's HTTP answer
+  // (0: never reached) and when. "" / 0 / null for a build FTC DV is not told about.
+  ftc_status?: string;
+  ftc_http?: number;
+  ftc_sent_at?: string | null;
   events: BuildEventMsg[]; // full stream on detail read; [] on list reads
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
+}
+
+// One step of a build starting: a build_phase event's phase and time.
+export interface TraceMark {
+  phase: string;
+  at: string;
 }
 
 // GET /internal/traces           -> { traces: BuildTrace[] }  (summary, no events)
