@@ -167,6 +167,15 @@ type pipelineStore struct {
 	lastSessionJob uuid.UUID
 	// builtBefore makes the project's history hold a successful build.
 	builtBefore bool
+	// ftc is each callback RecordFTCCallback was told of: "status code".
+	ftc []string
+}
+
+func (s *pipelineStore) RecordFTCCallback(_ context.Context, _ uuid.UUID, status string, code int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ftc = append(s.ftc, fmt.Sprintf("%s %d", status, code))
+	return nil
 }
 
 func (s *pipelineStore) UpdateJobStatus(_ context.Context, _ uuid.UUID, st domain.JobStatus, msg string) error {

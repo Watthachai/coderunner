@@ -761,7 +761,13 @@ const traceListCols = `
 	job_id, project_id, build_no, outcome, mode, commit_sha, branch, remote,
 	session_id, cost_usd, tool_count, file_count, error_msg,
 	started_at, finished_at, created_at,
-	COALESCE(claude_model, ''), COALESCE(claude_effort, '')`
+	COALESCE(claude_model, ''), COALESCE(claude_effort, ''),
+	marks, module_code, image_ref,
+	COALESCE(f.status, ''), COALESCE(f.http_status, 0), f.sent_at`
+
+// traceFrom is the table the trace reads come from: a trace and the last callback for its job.
+const traceFrom = `
+	FROM job_traces LEFT JOIN ftc_callbacks f USING (job_id)`
 
 // SaveJobTrace upserts one build's trace (summary + full event stream) by
 // job_id. The events slice is stored as JSONB; a nil slice persists as '[]'.
@@ -774,13 +780,22 @@ func (s *pgStore) SaveJobTrace(ctx context.Context, t *domain.BuildTrace) error 
 	if err != nil {
 		return fmt.Errorf("store: save job trace: marshal events: %w", err)
 	}
+	marks := t.Marks
+	if marks == nil {
+		marks = []domain.TraceMark{}
+	}
+	marksJSON, err := json.Marshal(marks)
+	if err != nil {
+		return fmt.Errorf("store: save job trace: marshal marks: %w", err)
+	}
 	const q = `
 		INSERT INTO job_traces (
 			job_id, project_id, build_no, outcome, mode, commit_sha, branch, remote,
 			session_id, cost_usd, tool_count, file_count, error_msg, events,
-			started_at, finished_at, claude_model, claude_effort)
+			started_at, finished_at, claude_model, claude_effort,
+			marks, module_code, image_ref)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,
-			NULLIF($17, ''), NULLIF($18, ''))
+			NULLIF($17, ''), NULLIF($18, ''), $19, $20, $21)
 		ON CONFLICT (job_id) DO UPDATE SET
 			outcome       = EXCLUDED.outcome,
 			mode          = EXCLUDED.mode,
@@ -796,13 +811,29 @@ func (s *pgStore) SaveJobTrace(ctx context.Context, t *domain.BuildTrace) error 
 			started_at    = EXCLUDED.started_at,
 			finished_at   = EXCLUDED.finished_at,
 			claude_model  = EXCLUDED.claude_model,
-			claude_effort = EXCLUDED.claude_effort`
+			claude_effort = EXCLUDED.claude_effort,
+			marks         = EXCLUDED.marks,
+			module_code   = EXCLUDED.module_code,
+			image_ref     = EXCLUDED.image_ref`
 	if _, err := s.pool.Exec(ctx, q,
 		t.JobID, t.ProjectID, t.BuildNo, t.Outcome, t.Mode, t.CommitSHA, t.Branch, t.Remote,
 		t.SessionID, t.CostUSD, t.ToolCount, t.FileCount, t.ErrorMsg, eventsJSON,
 		t.StartedAt, t.FinishedAt, t.ClaudeModel, t.ClaudeEffort,
+		marksJSON, t.ModuleCode, t.ImageRef,
 	); err != nil {
 		return fmt.Errorf("store: save job trace: %w", err)
+	}
+	return nil
+}
+
+// RecordFTCCallback keeps the last callback CRN sent FTC DV for a job.
+func (s *pgStore) RecordFTCCallback(ctx context.Context, jobID uuid.UUID, status string, httpStatus int) error {
+	const q = `
+		INSERT INTO ftc_callbacks (job_id, status, http_status, sent_at) VALUES ($1, $2, $3, now())
+		ON CONFLICT (job_id) DO UPDATE SET
+			status = EXCLUDED.status, http_status = EXCLUDED.http_status, sent_at = EXCLUDED.sent_at`
+	if _, err := s.pool.Exec(ctx, q, jobID, status, httpStatus); err != nil {
+		return fmt.Errorf("store: record ftc callback: %w", err)
 	}
 	return nil
 }
@@ -810,8 +841,8 @@ func (s *pgStore) SaveJobTrace(ctx context.Context, t *domain.BuildTrace) error 
 // ListBuildTraces returns a project's traces newest build first (summary only —
 // Events left empty). Always returns a non-nil slice.
 func (s *pgStore) ListBuildTraces(ctx context.Context, projectID uuid.UUID) ([]*domain.BuildTrace, error) {
-	q := `SELECT` + traceListCols + `
-		FROM job_traces WHERE project_id = $1 ORDER BY build_no DESC`
+	q := `SELECT` + traceListCols + traceFrom + `
+		WHERE project_id = $1 ORDER BY build_no DESC`
 	rows, err := s.pool.Query(ctx, q, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("store: list build traces: %w", err)
@@ -826,8 +857,8 @@ func (s *pgStore) RecentBuildTraces(ctx context.Context, limit int) ([]*domain.B
 	if limit <= 0 {
 		limit = 30
 	}
-	q := `SELECT` + traceListCols + `
-		FROM job_traces ORDER BY created_at DESC LIMIT $1`
+	q := `SELECT` + traceListCols + traceFrom + `
+		ORDER BY created_at DESC LIMIT $1`
 	rows, err := s.pool.Query(ctx, q, limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: recent build traces: %w", err)
@@ -838,8 +869,8 @@ func (s *pgStore) RecentBuildTraces(ctx context.Context, limit int) ([]*domain.B
 
 // GetBuildTrace returns one trace by job id WITH its full event stream.
 func (s *pgStore) GetBuildTrace(ctx context.Context, jobID uuid.UUID) (*domain.BuildTrace, error) {
-	q := `SELECT` + traceListCols + `, events
-		FROM job_traces WHERE job_id = $1`
+	q := `SELECT` + traceListCols + `, events` + traceFrom + `
+		WHERE job_id = $1`
 	t := &domain.BuildTrace{}
 	var eventsJSON []byte
 	if err := scanTraceSummaryRow(s.pool.QueryRow(ctx, q, jobID), t, &eventsJSON); err != nil {
@@ -875,17 +906,26 @@ func scanTraceSummaries(rows pgx.Rows) ([]*domain.BuildTrace, error) {
 // non-nil the caller has appended ", events" to the projection and the raw JSONB
 // is scanned into it (for GetBuildTrace); otherwise only the summary is read.
 func scanTraceSummaryRow(r scannable, t *domain.BuildTrace, eventsJSON *[]byte) error {
+	var marksJSON []byte
 	dest := []any{
 		&t.JobID, &t.ProjectID, &t.BuildNo, &t.Outcome, &t.Mode, &t.CommitSHA, &t.Branch, &t.Remote,
 		&t.SessionID, &t.CostUSD, &t.ToolCount, &t.FileCount, &t.ErrorMsg,
 		&t.StartedAt, &t.FinishedAt, &t.CreatedAt,
 		&t.ClaudeModel, &t.ClaudeEffort,
+		&marksJSON, &t.ModuleCode, &t.ImageRef,
+		&t.FTCStatus, &t.FTCHTTP, &t.FTCSentAt,
 	}
 	if eventsJSON != nil {
 		dest = append(dest, eventsJSON)
 	}
 	if err := r.Scan(dest...); err != nil {
 		return mapErr(err, "store: scan build trace")
+	}
+	if err := json.Unmarshal(marksJSON, &t.Marks); err != nil {
+		return fmt.Errorf("store: scan build trace: marks: %w", err)
+	}
+	if t.Marks == nil {
+		t.Marks = []domain.TraceMark{}
 	}
 	return nil
 }

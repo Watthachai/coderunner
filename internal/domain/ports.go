@@ -170,6 +170,9 @@ type Store interface {
 	// summary into job_traces (upsert by job_id). Called once, at the terminal
 	// state, BEFORE the in-memory live buffer is discarded.
 	SaveJobTrace(ctx context.Context, t *BuildTrace) error
+	// RecordFTCCallback keeps the last callback CRN sent FTC DV for a job: the status
+	// it said and FTC DV's HTTP answer (0 when it never got there).
+	RecordFTCCallback(ctx context.Context, jobID uuid.UUID, status string, httpStatus int) error
 	// ListBuildTraces returns a project's build traces, newest build first, with
 	// Events omitted (the summary list). Empty slice when the project has none.
 	ListBuildTraces(ctx context.Context, projectID uuid.UUID) ([]*BuildTrace, error)

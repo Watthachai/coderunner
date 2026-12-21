@@ -620,11 +620,11 @@ func (m *manager) runJob(ctx context.Context, job *domain.Job) {
 	if spec.System != nil {
 		built, err := m.everBuilt(ctx, job.ProjectID)
 		if err != nil {
-			m.finishFailed(ctx, job, "look up the system's earlier builds: "+err.Error(), traceMeta{mode: buildMode(spec)})
+			m.finishFailed(ctx, job, "look up the system's earlier builds: "+err.Error(), metaFor(spec))
 			return
 		}
 		if spec, err = systemPlan(spec, built); err != nil {
-			m.finishFailed(ctx, job, err.Error(), traceMeta{mode: buildMode(spec)})
+			m.finishFailed(ctx, job, err.Error(), metaFor(spec))
 			return
 		}
 	}
@@ -634,7 +634,7 @@ func (m *manager) runJob(ctx context.Context, job *domain.Job) {
 	// got — a failure at the image step used to lose the commit it had already
 	// pushed, which reads as "the code never shipped" when it is sitting on the
 	// remote.
-	meta := traceMeta{mode: buildMode(spec)}
+	meta := metaFor(spec)
 
 	if len(spec.Attachments) > 0 {
 		if err := m.checkPictures(job.ID, spec.Attachments); err != nil {
@@ -1970,6 +1970,7 @@ func resetWorkspace(workDir, uniq string, logger *slog.Logger) error {
 // build has no commit).
 type traceMeta struct {
 	mode   string
+	module string // the module a system_module build adds ("B-02"), "" otherwise
 	commit string
 	branch string
 	remote string
@@ -1980,6 +1981,15 @@ type traceMeta struct {
 	// never invoke Claude, so the trace never names a model that did not run.
 	model  string
 	effort string
+}
+
+// metaFor starts a build's trace from its request: the kind of build and the module it adds.
+func metaFor(spec payloadSpec) traceMeta {
+	meta := traceMeta{mode: buildMode(spec)}
+	if spec.System != nil {
+		meta.module = spec.System.Module.Code
+	}
+	return meta
 }
 
 // claudeConfigFor settles the model and effort this build's Claude run uses and
@@ -2059,6 +2069,9 @@ func (m *manager) saveTrace(ctx context.Context, job *domain.Job, meta traceMeta
 		ErrorMsg:     meta.errMsg,
 		ClaudeModel:  meta.model,
 		ClaudeEffort: meta.effort,
+		Marks:        domain.TraceMarks(events),
+		ModuleCode:   meta.module,
+		ImageRef:     job.DockerTag,
 		Events:       events,
 		StartedAt:    startedAt,
 		FinishedAt:   finishedAt,
@@ -2162,7 +2175,14 @@ func (m *manager) ftcCallback(jobID, orgID uuid.UUID, buildNo int, imageRef, ima
 		log.Error("ftc callback not sent: FTC DV answered 409 for this build; agree with FTC DV before anything more is sent for it")
 		return
 	}
-	if m.deliverCallback(log, body) == http.StatusConflict {
+	code := m.deliverCallback(log, body)
+	// What FTC DV was last told, for the dashboard; a store that fails never stops a callback.
+	if m.store != nil {
+		if err := m.store.RecordFTCCallback(context.Background(), jobID, status, code); err != nil {
+			log.Warn("ftc callback not recorded", "err", err)
+		}
+	}
+	if code == http.StatusConflict {
 		if lane.stopped == nil {
 			lane.stopped = map[int]bool{}
 		}

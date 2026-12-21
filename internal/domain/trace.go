@@ -40,9 +40,39 @@ type BuildTrace struct {
 	// cached image without invoking a model.
 	ClaudeModel  string `json:"claude_model"`
 	ClaudeEffort string `json:"claude_effort"`
+	// Marks are the build's steps as they started (its build_phase events), in order,
+	// so the history list can show how long each step took without the event stream.
+	Marks []TraceMark `json:"marks"`
+	// ModuleCode is the module a system_module build added (e.g. "B-02"); "" otherwise.
+	ModuleCode string `json:"module_code"`
+	// ImageRef is the image the build named (the job's docker_tag), whatever its outcome.
+	ImageRef string `json:"image_ref"`
+	// FTCStatus / FTCHTTP / FTCSentAt are the last callback CRN sent FTC DV for the
+	// build: the status it said, FTC DV's HTTP answer (0: never reached) and when.
+	// Empty for a build FTC DV is not told about.
+	FTCStatus string     `json:"ftc_status"`
+	FTCHTTP   int        `json:"ftc_http"`
+	FTCSentAt *time.Time `json:"ftc_sent_at"`
 	// Events is the full normalized stream for replay (empty on list reads).
 	Events     []BuildEventMsg `json:"events"`
 	StartedAt  *time.Time      `json:"started_at"`
 	FinishedAt *time.Time      `json:"finished_at"`
 	CreatedAt  time.Time       `json:"created_at"`
+}
+
+// TraceMark is one step of a build starting: a build_phase event's phase and time.
+type TraceMark struct {
+	Phase string    `json:"phase"`
+	At    time.Time `json:"at"`
+}
+
+// TraceMarks are the build_phase events of a stream, in order.
+func TraceMarks(events []BuildEventMsg) []TraceMark {
+	marks := []TraceMark{}
+	for _, e := range events {
+		if e.Kind == WSBuildPhase && e.Phase != "" {
+			marks = append(marks, TraceMark{Phase: e.Phase, At: e.Timestamp})
+		}
+	}
+	return marks
 }
