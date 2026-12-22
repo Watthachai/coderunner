@@ -265,7 +265,7 @@ type Config struct {
 // boot log and the build trace name the exact model that produced a demo.
 // Override with a full id ("claude-sonnet-5" — cheaper/faster) or an alias that
 // follows the newest of a family ("opus", "sonnet").
-const defaultClaudeModel = "claude-opus-5"
+const defaultClaudeModel = "claude-opus-5-6"
 
 // Load reads configuration from the environment.
 //

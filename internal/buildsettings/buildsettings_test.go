@@ -31,13 +31,25 @@ func TestValidateAcceptsEveryListedChoice(t *testing.T) {
 	}
 }
 
+// Opus 5.6 is offered first; Opus 5.5 stays on the list, to go back to.
+func TestOpus56IsOfferedFirstAndOpus55Stays(t *testing.T) {
+	if got := Models[0]; got.ID != "claude-opus-5-6" || got.Label != "Opus 5.6" {
+		t.Errorf("first model %+v, want claude-opus-5-6", got)
+	}
+	for _, id := range []string{"claude-opus-5-6", "claude-opus-5-5"} {
+		if err := Validate(id, "xhigh"); err != nil {
+			t.Errorf("Validate(%q) = %v, want nil", id, err)
+		}
+	}
+}
+
 // A typo in either field must be refused rather than saved: every build after
 // it would hand the value to the CLI and fail.
 func TestValidateRejectsAnythingElse(t *testing.T) {
 	for _, c := range []struct{ model, effort string }{
-		{"claude-opus-5-6", "xhigh"}, // not a model
-		{"Claude-Opus-5", "xhigh"},   // case matters to the API
-		{"opus", "xhigh"},            // CLI alias: fine in env, not from the dashboard
+		{"claude-opus-5-66", "xhigh"}, // not a model
+		{"Claude-Opus-5", "xhigh"},    // case matters to the API
+		{"opus", "xhigh"},             // CLI alias: fine in env, not from the dashboard
 		{"", "xhigh"},
 		{"claude-opus-5", "extreme"},
 		{"claude-opus-5", "XHIGH"},

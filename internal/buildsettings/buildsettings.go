@@ -27,9 +27,11 @@ type Model struct {
 	OutputUSDPerMTok float64 `json:"output_usd_per_mtok"`
 }
 
-// Models are the dashboard's choices, in display order. Anthropic list prices
-// as of 2026-09.
+// Models are the dashboard's choices, in display order, the latest Opus first.
+// Anthropic list prices as of 2026-12. Opus 5.6 needs Claude Code 2.1.354 or later on
+// the build machine.
 var Models = []Model{
+	{ID: "claude-opus-5-6", Label: "Opus 5.6", InputUSDPerMTok: 4, OutputUSDPerMTok: 20},
 	{ID: "claude-opus-5-5", Label: "Opus 5.5", InputUSDPerMTok: 4, OutputUSDPerMTok: 20},
 	{ID: "claude-opus-5", Label: "Opus 5", InputUSDPerMTok: 5, OutputUSDPerMTok: 25},
 	{ID: "claude-sonnet-5", Label: "Sonnet 5", InputUSDPerMTok: 2, OutputUSDPerMTok: 10},

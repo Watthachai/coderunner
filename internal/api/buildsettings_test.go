@@ -100,7 +100,7 @@ func TestPutBuildSettingsSavesAndRecordsWho(t *testing.T) {
 // would be handed to the CLI by every build that follows.
 func TestPutBuildSettingsRefusesAnythingElse(t *testing.T) {
 	for _, body := range []string{
-		`{"model":"claude-opus-5-6","effort":"high"}`,
+		`{"model":"claude-opus-5-66","effort":"high"}`,
 		`{"model":"opus","effort":"high"}`,
 		`{"model":"claude-opus-5","effort":"extreme"}`,
 		`{"model":"claude-opus-5","effort":"high","budget":10}`,

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/Watthachai/fitt-coderunner/internal/buildsettings"
 )
 
 // requiredEnv sets the three values Load refuses to start without.
@@ -20,6 +22,20 @@ func requiredEnv(t *testing.T) {
 	t.Setenv("CRN_DATABASE_URL", "postgres://unused")
 	t.Setenv("CRN_CLAUDE_BIN", "/usr/bin/true")
 	t.Setenv("CRN_DOCKER_USER", "crn")
+}
+
+// With no saved choice and no CRN_CLAUDE_MODEL (or a store that cannot be read), a build
+// runs on the latest Opus, the first model the dashboard offers.
+func TestClaudeModelDefaultsToTheFirstOffered(t *testing.T) {
+	requiredEnv(t)
+	t.Setenv("CRN_CLAUDE_MODEL", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := buildsettings.Models[0].ID; cfg.ClaudeModel != want {
+		t.Errorf("ClaudeModel %q, want %q", cfg.ClaudeModel, want)
+	}
 }
 
 func TestClaudeEffortDefaultsToXhigh(t *testing.T) {
