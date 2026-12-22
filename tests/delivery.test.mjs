@@ -151,16 +151,19 @@ test('the env scan reads app code, not tests, dependencies or build output', asy
 });
 // OKR build 47 (22 Dec 2026): src/platform/scripts/test-system-pg.ts, the script behind
 // `npm run test:system:pg`, read PLATFORM_TEST_DATABASE_URL, so the scan made the app declare
-// a test database it never opens. A test-* script under scripts/ is a test, not the app.
+// a test database it never opens. A test-* or test.* script under scripts/ is a test, not
+// the app (Dealer's is scripts/test.ts).
 test('the env scan leaves out a test script under scripts/', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'crn-env-scan-'));
   const put = async (file, body) => { await fs.mkdir(path.dirname(path.join(dir, file)), { recursive: true }); await fs.writeFile(path.join(dir, file), body); };
   try {
     await put('src/platform/scripts/test-system-pg.ts', 'const url = process.env.PLATFORM_TEST_DATABASE_URL;');
     await put('scripts/test-seed.mjs', 'const u = process.env.SEED_TEST_URL;');
+    await put('src/modules/dealer/scripts/test.ts', 'const t = process.env.MODULE_DEALER_TEST_DATABASE_URL;');
     await put('src/platform/scripts/bootstrap.ts', 'const e = process.env.BOOTSTRAP_ADMIN_EMAIL;');
     await put('src/lib/test-connection.ts', 'const d = process.env.DATABASE_URL;');
-    assert.deepEqual(await appEnvNames(dir), ['BOOTSTRAP_ADMIN_EMAIL', 'DATABASE_URL']);
+    await put('scripts/testimonials.ts', 'const m = process.env.TESTIMONIALS_URL;');
+    assert.deepEqual(await appEnvNames(dir), ['BOOTSTRAP_ADMIN_EMAIL', 'DATABASE_URL', 'TESTIMONIALS_URL']);
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
 test('the release checker checks the runtime file before building anything', async () => {

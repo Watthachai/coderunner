@@ -168,11 +168,11 @@ export function validateRuntime(runtime, used = [], firstMigration = '') {
 // The variables app code reads: process.env.X, process.env['X'], and env.X where env
 // defaults to process.env (assets/bootstrap-once.mjs, assets/scheduler.mjs). Tests,
 // dependencies, build output and generated clients are not the app's runtime; nor is a
-// test-* script under scripts/ (OKR build 47: the script behind test:system:pg).
+// test-* or test.* script under scripts/ (OKR build 47: the script behind test:system:pg).
 const SCAN_SKIP_DIRS = new Set(['node_modules', '.next', '.git', '.claude', 'tests', 'test', 'e2e', '__tests__', 'coverage', 'playwright-report', 'test-results', 'generated', 'public']);
 const SCAN_SOURCE = /\.[cm]?[jt]sx?$/;
 const SCAN_TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$|^(?:playwright|vitest)\.config\./;
-const SCAN_TEST_SCRIPT = /^test-/;
+const SCAN_TEST_SCRIPT = /^test[-.]/;
 const ENV_READ = /\benv(?:\.([A-Z][A-Z0-9_]*)|\[\s*['"]([A-Z][A-Z0-9_]*)['"]\s*\])/g;
 export async function appEnvNames(cwd) {
   const names = new Set();
