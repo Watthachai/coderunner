@@ -401,3 +401,36 @@ func TestResetItemsLeavesAProjectWithoutTheFile(t *testing.T) {
 		t.Fatalf("%s was written for a project that had none (stat err %v)", ItemsFile, err)
 	}
 }
+
+// A repository can hold ItemsFile as a link: the link is replaced, not what it points at.
+func TestResetItemsReplacesALinkNotItsTarget(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("not the project's\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{"to a file": outside, "to nothing": filepath.Join(t.TempDir(), "absent")} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, ItemsFile)
+			if err := os.Symlink(target, path); err != nil {
+				t.Fatal(err)
+			}
+			if err := ResetItems(dir, "d40e3225-1241-4793-8025-9b00955592e7"); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !info.Mode().IsRegular() {
+				t.Errorf("%s is still %s, want a regular file", ItemsFile, info.Mode())
+			}
+			if raw, err := os.ReadFile(outside); err != nil || string(raw) != "not the project's\n" {
+				t.Errorf("the link's target now holds %q (err %v)", raw, err)
+			}
+			if _, err := os.Lstat(filepath.Join(filepath.Dir(target), "absent")); !os.IsNotExist(err) {
+				t.Errorf("a file was made where the link pointed (err %v)", err)
+			}
+		})
+	}
+}

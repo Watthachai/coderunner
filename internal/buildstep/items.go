@@ -224,7 +224,7 @@ func shorten(s string) string {
 // project without the file gets none.
 func ResetItems(dir, job string) error {
 	path := filepath.Join(dir, ItemsFile)
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return err
@@ -233,7 +233,17 @@ func ResetItems(dir, job string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(raw, '\n'), 0o644)
+	// The repository's entry goes first, and the new file must not exist: a link is
+	// replaced, never written through.
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(raw, '\n'))
+	return errors.Join(err, f.Close())
 }
 
 // CheckItems reads ItemsFile in dir and returns it with what is wrong with it: an item of
