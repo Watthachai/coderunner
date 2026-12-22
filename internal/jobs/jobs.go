@@ -903,6 +903,14 @@ func (m *manager) runJob(ctx context.Context, job *domain.Job) {
 		m.publishPhase(job.ID, "claude_skipped")
 	}
 
+	// A build without items does not commit an earlier build's report as its own (items.go).
+	if items == nil {
+		if err := buildstep.ResetItems(workDir, job.ID.String()); err != nil {
+			m.finishFailed(ctx, job, "replace the earlier build's "+buildstep.ItemsFile+": "+err.Error(), meta)
+			return
+		}
+	}
+
 	// A module's prototype never stays in the system repo, whatever the agent left.
 	if spec.System != nil {
 		if err := dropIncoming(workDir); err != nil {

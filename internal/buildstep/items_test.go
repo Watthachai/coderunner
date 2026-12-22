@@ -370,3 +370,34 @@ func TestEnvelopeItemNumbersAreTheEnvelopesOwn(t *testing.T) {
 		t.Fatalf("a change without an envelope has no item numbers, got %v", got)
 	}
 }
+
+// A build with no items replaces the report an earlier build left (DV, 22 Dec 2026: OKR
+// build 47 added module C-01 and its commit still carried build 46's report).
+func TestResetItemsReplacesAnEarlierBuildsReport(t *testing.T) {
+	dir := t.TempDir()
+	old := `{"job": "fc15c65d-b0d9-4de1-86be-64a918be98da", "items": [{"id": "1", "status": "exists", "summary": "มีแล้ว", "note": "หน้ารายการ"}]}`
+	if err := os.WriteFile(filepath.Join(dir, ItemsFile), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ResetItems(dir, "d40e3225-1241-4793-8025-9b00955592e7"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, ItemsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "{\n  \"job\": \"d40e3225-1241-4793-8025-9b00955592e7\",\n  \"items\": []\n}\n"; string(raw) != want {
+		t.Fatalf("%s = %q, want %q", ItemsFile, raw, want)
+	}
+}
+
+// A project no change request ever reached gets no items file.
+func TestResetItemsLeavesAProjectWithoutTheFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := ResetItems(dir, "d40e3225-1241-4793-8025-9b00955592e7"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ItemsFile)); !os.IsNotExist(err) {
+		t.Fatalf("%s was written for a project that had none (stat err %v)", ItemsFile, err)
+	}
+}

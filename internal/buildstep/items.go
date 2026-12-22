@@ -218,6 +218,24 @@ func shorten(s string) string {
 	return string(r[:titleRunes-1]) + "…"
 }
 
+// ResetItems is for a build without items: an ItemsFile an earlier build left in dir is
+// replaced by this build's report of no items, so the commit never carries an earlier
+// build's report as its own (DV, 22 Dec 2026: OKR build 47 still said build 46). A
+// project without the file gets none.
+func ResetItems(dir, job string) error {
+	path := filepath.Join(dir, ItemsFile)
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(ItemReport{Job: job, Items: []ItemResult{}}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(raw, '\n'), 0o644)
+}
+
 // CheckItems reads ItemsFile in dir and returns it with what is wrong with it: an item of
 // want it leaves out or repeats, one want does not have, a status it does not know, a
 // done item without a file this build changed since base or with a test the project does

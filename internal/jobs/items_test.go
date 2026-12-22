@@ -277,3 +277,36 @@ func TestASmallRequestIsNotReviewed(t *testing.T) {
 		t.Errorf("%d runs for a request under the threshold, want the builder's only", n)
 	}
 }
+
+// DV, 22 Dec 2026: OKR build 47 added a module and its commit still carried build 46's
+// CRN_ITEMS.json. A build without items replaces an earlier build's report with its own.
+func TestABuildWithoutItemsReplacesAnEarlierBuildsReport(t *testing.T) {
+	var job string
+	run := runPipelineWith(t, pipelineOpts{helper: true, noList: true, delivery: localDelivery, change: "Rename the sidebar label",
+		before: func(t *testing.T, workDir, remote string) {
+			clone := filepath.Join(t.TempDir(), "earlier")
+			branch := plainGit(t, remote, "for-each-ref", "--format=%(refname:short)", "refs/heads")
+			plainGit(t, filepath.Dir(clone), "clone", "-q", "-b", branch, remote, clone)
+			earlier := `{"job": "fc15c65d-b0d9-4de1-86be-64a918be98da", "items": [{"id": "1", "status": "exists", "summary": "มีแล้ว", "note": "หน้ารายการ"}]}`
+			if err := os.WriteFile(filepath.Join(clone, buildstep.ItemsFile), []byte(earlier), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			plainGit(t, clone, "add", "-A")
+			plainGit(t, clone, "commit", "-q", "-m", "crn: edit build 46")
+			plainGit(t, clone, "push", "-q", "origin", branch)
+		},
+		agent: func(a agentRun) {
+			job = a.spec.JobID.String()
+			change(t, a.spec.WorkDir)
+		}})
+	if !hasStatus(run, "released") {
+		t.Fatalf("no released:\n%s\n%s", events(run), run.logs)
+	}
+	var got buildstep.ItemReport
+	if err := json.Unmarshal([]byte(git(t, run.remote, "show", run.head(t)+":"+buildstep.ItemsFile)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Job != job || got.Items == nil || len(got.Items) != 0 {
+		t.Fatalf("%s = %+v, want this build's job %s and no items", buildstep.ItemsFile, got, job)
+	}
+}
