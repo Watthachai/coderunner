@@ -167,10 +167,12 @@ export function validateRuntime(runtime, used = [], firstMigration = '') {
 }
 // The variables app code reads: process.env.X, process.env['X'], and env.X where env
 // defaults to process.env (assets/bootstrap-once.mjs, assets/scheduler.mjs). Tests,
-// dependencies, build output and generated clients are not the app's runtime.
+// dependencies, build output and generated clients are not the app's runtime; nor is a
+// test-* script under scripts/ (OKR build 47: the script behind test:system:pg).
 const SCAN_SKIP_DIRS = new Set(['node_modules', '.next', '.git', '.claude', 'tests', 'test', 'e2e', '__tests__', 'coverage', 'playwright-report', 'test-results', 'generated', 'public']);
 const SCAN_SOURCE = /\.[cm]?[jt]sx?$/;
 const SCAN_TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$|^(?:playwright|vitest)\.config\./;
+const SCAN_TEST_SCRIPT = /^test-/;
 const ENV_READ = /\benv(?:\.([A-Z][A-Z0-9_]*)|\[\s*['"]([A-Z][A-Z0-9_]*)['"]\s*\])/g;
 export async function appEnvNames(cwd) {
   const names = new Set();
@@ -178,6 +180,7 @@ export async function appEnvNames(cwd) {
     for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
       if (entry.isDirectory()) { if (!SCAN_SKIP_DIRS.has(entry.name)) await walk(path.join(dir, entry.name)); continue; }
       if (!entry.isFile() || !SCAN_SOURCE.test(entry.name) || SCAN_TEST_FILE.test(entry.name)) continue;
+      if (path.basename(dir) === 'scripts' && SCAN_TEST_SCRIPT.test(entry.name)) continue;
       for (const m of (await fs.readFile(path.join(dir, entry.name), 'utf8')).matchAll(ENV_READ)) names.add(m[1] ?? m[2]);
     }
   }

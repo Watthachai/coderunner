@@ -11,7 +11,7 @@ Required npm scripts:
 
 Run `node .claude/skills/fitt-build/scripts/verify-delivery.mjs` from the app directory. CRN reruns its own embedded copy before Git export. Receipts are written to `CRN_VERIFICATION.json`; do not fabricate or prepopulate them. Keep raw test artifacts out of the customer source. Test suites must contain actual cases; all required cases must pass with none skipped/flaky. Pin Vitest and Playwright as dev dependencies. Install the matching Playwright Chromium for testing via its local CLI (never upgrade the package).
 
-The disposable database URL is available as DATABASE_URL to tests. CRN_TEST_ADMIN_EMAIL and CRN_TEST_ADMIN_PASSWORD contain the original first-install test credentials even after the verifier removes bootstrap inputs. Use them to assert the original account still authenticates, and never log them.
+The disposable database URL is available as DATABASE_URL to tests; tests that need a database use it, never a second test-database variable of their own. CRN_TEST_ADMIN_EMAIL and CRN_TEST_ADMIN_PASSWORD contain the original first-install test credentials even after the verifier removes bootstrap inputs. Use them to assert the original account still authenticates, and never log them.
 
 Browser cases must cover wired routes/empty states, a create→read→update→delete flow, reload persistence, validation and authorization. DB apps must cover bootstrap rerun and upgrade preservation. Use test-only fixture creation guarded by the disposable database, never a production bypass route. Include request/response and visible behavior assertions; screenshots and clicking alone do not assert correctness. Treat optional external integrations with explicit mocks and list the untested live boundary.
 
