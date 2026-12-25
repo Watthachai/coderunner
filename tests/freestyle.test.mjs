@@ -679,6 +679,19 @@ test('cookies F sets carry its code, and are for this browser and this app only'
   assert.equal(createFreestyleApp({ code: 'F-12', name: 'x', env: {} }).cookieName('session'), 'f12_session');
 });
 
+test('the cookie of a sign-in is over when the sign-in is, however the line is rewritten', async t => {
+  // Next.js writes every Set-Cookie line anew once a route calls cookies().set(), and leaves
+  // Max-Age=0 out on the way. Only a date that has passed still ends the cookie then.
+  const { signIn, tile } = await pair(t);
+  const b = browser();
+  await signIn(b, '1');
+  const callback = await b.step((await b.step((await b.step(await tile(b))).to)).to);
+  const line = callback.headers.getSetCookie().find(l => l.startsWith('f01_entry_'));
+  assert.match(line, /; Max-Age=0$/);
+  const date = line.split(/;\s*/).find(a => /^expires=/i.test(a));
+  assert.equal(Date.parse(date?.slice('expires='.length)), 0);
+});
+
 test('F without the main app\'s address works with its own sign-in alone', async t => {
   const time = clock();
   for (const env of [{}, { SYSTEM_URL: '' }, { SYSTEM_URL: '  ' }]) {

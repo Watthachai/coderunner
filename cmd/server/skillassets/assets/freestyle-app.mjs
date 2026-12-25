@@ -195,7 +195,8 @@ export function createFreestyleApp({ code, name, signInPath = '/login', env = pr
       }
       const [verifier, way = ''] = kept.split('.');
       const to = wayBack(Buffer.from(way, 'base64url').toString());
-      const done = `${cookie}=; Path=/api/freestyle; Max-Age=0`;
+      // The date too: Next.js drops Max-Age=0 from a line when the app sets cookies of its own.
+      const done = `${cookie}=; Path=/api/freestyle; Expires=${new Date(0).toUTCString()}; Max-Age=0`;
       const got = await ask('exchange', { app: code, ticket: searchParams.get('ticket') ?? '', verifier });
       if (got.status === 403 && got.body?.error === 'refused') {
         if (!again) return { response: redirect(startPath(to, true), done) };
