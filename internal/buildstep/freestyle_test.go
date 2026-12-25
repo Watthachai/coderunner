@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -50,6 +51,43 @@ func TestABrokenFreestyleFileIsAnError(t *testing.T) {
 			}
 			if got, err := ReadFreestyle(dir); err == nil || !strings.Contains(err.Error(), FreestyleFile) {
 				t.Errorf("got %+v err %v, want an error naming the file", got, err)
+			}
+		})
+	}
+}
+
+// The repository's entry can be anything: a link to a file of the build machine, a pipe that
+// never answers, a file without an end. None of it is read, and an error never repeats what
+// the file holds.
+func TestReadFreestyleReadsOnlyASmallRegularFile(t *testing.T) {
+	const secret = "host-secret-1234"
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	if err := os.WriteFile(outside, []byte(`{"code":"`+secret+`","name":"`+secret+`"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, make := range map[string]func(path string) error{
+		"a link":      func(p string) error { return os.Symlink(outside, p) },
+		"a dead link": func(p string) error { return os.Symlink(outside+".gone", p) },
+		"a pipe":      func(p string) error { return syscall.Mkfifo(p, 0o644) },
+		"a folder":    func(p string) error { return os.Mkdir(p, 0o755) },
+		"a huge file": func(p string) error {
+			return os.WriteFile(p, []byte(`{"code":"F-01","name":"`+strings.Repeat("ก", 1<<20)+`"}`), 0o644)
+		},
+		"another file's words": func(p string) error {
+			return os.WriteFile(p, []byte(`{"code":"`+secret+`","name":"x"}`), 0o644)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := make(filepath.Join(dir, FreestyleFile)); err != nil {
+				t.Fatal(err)
+			}
+			got, err := ReadFreestyle(dir)
+			if err == nil {
+				t.Fatalf("read %.60v, want an error", got)
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("the error repeats what the file holds: %v", err)
 			}
 		})
 	}

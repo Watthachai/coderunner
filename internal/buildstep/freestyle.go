@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 )
 
 // FreestyleFile says that a repository is a Freestyle module: an app of its own that the
@@ -24,25 +26,35 @@ type Freestyle struct {
 	System string `json:"system"`
 }
 
+const maxFreestyleFile = 16 << 10
+
 var freestyleCode = regexp.MustCompile(`^F-\d{2}$`)
 
 // ReadFreestyle is dir's FreestyleFile, or nil when dir has none. A file that is there and
 // does not say what it must is an error: read as "not an F", the app would ship without
 // its entrance being checked.
+//
+// The entry is the repository's, so it can be anything: a link is not followed, a pipe is
+// not waited for, no more than a small file is read, and an error does not repeat its words.
 func ReadFreestyle(dir string) (*Freestyle, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, FreestyleFile))
+	file, err := os.OpenFile(filepath.Join(dir, FreestyleFile), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
+		return nil, fmt.Errorf("%s cannot be opened as a plain file", FreestyleFile)
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a plain file", FreestyleFile)
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, maxFreestyleFile+1))
+	if err != nil {
 		return nil, err
 	}
 	var f Freestyle
-	if err := json.Unmarshal(raw, &f); err != nil {
-		return nil, fmt.Errorf("%s: %w", FreestyleFile, err)
-	}
-	if !freestyleCode.MatchString(f.Code) || strings.TrimSpace(f.Name) == "" {
-		return nil, fmt.Errorf("%s: code %q, name %q: want an F-NN code and a name", FreestyleFile, f.Code, f.Name)
+	if len(raw) > maxFreestyleFile || json.Unmarshal(raw, &f) != nil || !freestyleCode.MatchString(f.Code) || strings.TrimSpace(f.Name) == "" {
+		return nil, fmt.Errorf(`%s does not hold {"code": "F-NN", "name", "system"}`, FreestyleFile)
 	}
 	return &f, nil
 }
