@@ -38,10 +38,10 @@
 
 **Interfaces:** Produces `func (m systemModule) freestyle() bool`; `validateSystem` returns the project the job is queued on (the base, or an F's own); an F's 202 carries `"module"`.
 
-- [ ] **Step 1: failing tests.** `TestIngestQueuesAnFOnItsOwnProject`: base unknown to CRN, `system(base, module, "F-01")` → 202, job on `module`, payload `mode` `system_module`, `name` the F's stored name, project created, reply `project_id` = the F's and `module` = `F-01`. `TestIngestRefusesAnFInAnotherModulesList`: a B-02 request, and an F-01 request, each listing F-02 → 400 naming F-02, nothing queued.
-- [ ] **Step 2:** `go test ./internal/api -run Ingest` → the new ones fail on the code pattern.
-- [ ] **Step 3: implement.** Pattern `^[BCF]-\d{2}$`; in the loop, `m.freestyle() && m.Code != s.Module.Code` is an error; return `projectID` for an F.
-- [ ] **Step 4:** `go test ./internal/api` passes. **Step 5:** commit.
+- [x] **Step 1: failing tests.** `TestIngestQueuesAnFOnItsOwnProject`: base unknown to CRN, `system(base, module, "F-01")` → 202, job on `module`, payload `mode` `system_module`, `name` the F's stored name, project created, reply `project_id` = the F's and `module` = `F-01`. `TestIngestRefusesAnFInAnotherModulesList`: a B-02 request, and an F-01 request, each listing F-02 → 400 naming F-02, nothing queued.
+- [x] **Step 2:** `go test ./internal/api -run Ingest` → the new ones fail on the code pattern.
+- [x] **Step 3: implement.** Pattern `^[BCF]-\d{2}$`; in the loop, `m.freestyle() && m.Code != s.Module.Code` is an error; return `projectID` for an F.
+- [x] **Step 4:** `go test ./internal/api` passes. **Step 5:** commit.
 
 ### Task 2: The job builds an F as its own app
 
@@ -49,8 +49,8 @@
 
 **Interfaces:** Produces `func (s *systemPayload) isFreestyle() bool`, `freestyleNote(sys) string`, `freestyleChange(sys, zip) string`, `const freestyleReference = "references/freestyle-apps.md"`.
 
-- [ ] **Step 1: failing tests.** `TestAnFsFirstBuildIsANormalBuildOfItsOwnApp`: `systemPlan(F-01, false)` → no error, mode `""`, zip at the root; the prompt holds `F-01`, the name, the system name, `references/freestyle-apps.md`, `freestyle.json`, and not `system-modules.md`. `TestAnFSentAgainEditsItsOwnRepository`: `systemPlan(F-01, true)` → mode `edit`, zip at `incoming/f-01/module.zip`, the change names the reference, says to keep data, accounts and migration history and to add the entrance if it has none, and stays one item to `SplitChange`. Pipeline test: an F sent again is committed on top of its branch with nothing of `incoming/`.
-- [ ] **Step 2:** they fail (refused for want of B-01; the module instruction). **Step 3: implement.** **Step 4:** `go test ./internal/jobs -run 'System|B01|AnF|Module|Incoming|EverBuilt'` passes. **Step 5:** commit.
+- [x] **Step 1: failing tests.** `TestAnFsFirstBuildIsANormalBuildOfItsOwnApp`: `systemPlan(F-01, false)` → no error, mode `""`, zip at the root; the prompt holds `F-01`, the name, the system name, `references/freestyle-apps.md`, `freestyle.json`, and not `system-modules.md`. `TestAnFSentAgainEditsItsOwnRepository`: `systemPlan(F-01, true)` → mode `edit`, zip at `incoming/f-01/module.zip`, the change names the reference, says to keep data, accounts and migration history and to add the entrance if it has none, and stays one item to `SplitChange`. Pipeline test: an F sent again is committed on top of its branch with nothing of `incoming/`.
+- [x] **Step 2:** they fail (refused for want of B-01; the module instruction). **Step 3: implement.** **Step 4:** `go test ./internal/jobs -run 'System|B01|AnF|Module|Incoming|EverBuilt'` passes. **Step 5:** commit.
 
 ### Task 3: `freestyle.json` is CRN's file
 
@@ -58,8 +58,8 @@
 
 **Interfaces:** Produces `const FreestyleFile = "freestyle.json"`, `type Freestyle struct{ Code, Name, System string }`, `ReadFreestyle(dir) (*Freestyle, error)` (nil when there is no file; an error when it is not one), `WriteFreestyle(dir, Freestyle) error`.
 
-- [ ] **Step 1: failing tests.** Round trip; no file → nil; a broken file → error; a symlink is replaced, never written through. Pipeline: an F's build has the file when the agent starts, and the commit holds CRN's text whatever the agent left; a later plain edit of an F's repository puts it back after the agent deletes it; a B-02 build and a plain project commit no such file.
-- [ ] **Step 2:** fail. **Step 3: implement**: `freestyleFor(spec, workDir)` = the request's, else the repository's; write before the agent, and again beside `WriteAppVersion` after it. **Step 4:** pass. **Step 5:** commit.
+- [x] **Step 1: failing tests.** Round trip; no file → nil; a broken file → error; a symlink is replaced, never written through. Pipeline: an F's build has the file when the agent starts, and the commit holds CRN's text whatever the agent left; a later plain edit of an F's repository puts it back after the agent deletes it; a B-02 build and a plain project commit no such file.
+- [x] **Step 2:** fail. **Step 3: implement**: `freestyleFor(spec, workDir)` = the request's, else the repository's; write before the agent, and again beside `WriteAppVersion` after it. **Step 4:** pass. **Step 5:** commit.
 
 ### Task 4: The entrance, both sides
 
@@ -69,48 +69,49 @@
 ```js
 // main app
 createFreestyleMain({ prisma, who, fetchImpl, now }) → {
-  enter(request, person | null, signInPath = '/login') → Response,   // person: { userId, sessionId }
+  enter(request, person | null, signIn = '/login?next=') → Response,   // person: { userId, sessionId }
   exchange(request) → Response, check(request) → Response,
   signOut({ sessionId } | { userId }) → void,
-  add(address) → { code, name, address },     // throws an Error with a Thai message
+  add(address), move(code, address) → { code, name, address },     // throw an Error with a Thai message
   appsFor(userId) → [{ code, name, href }] }
-// who(userId, code) → { id, name, email, admin } | null    models: freestyleApp, freestyleEntry
+// who(userId, code) → { name, email, admin } | null    models: freestyleApp, freestyleEntry
 // the F
-createFreestyleApp({ code, name, env, signInPath = '/login', fetchImpl, now }) → {
+createFreestyleApp({ code, name, system, signInPath = '/login', env, fetchImpl, now }) → {
   connected() → boolean, cookieName(what) → 'f01_what',
+  wayIn(request) → path | null,              // null: a call of the app's own, answer it 401
   about() → Response, start(request) → Response,
-  callback(request) → Response | { user, grant, checkedAt, response },
+  callback(request) → { response, user?, grant?, checkedAt? },
   stillIn({ grant, checkedAt }) → { active, checkedAt?, user? } }
 localPath(value) → string    // both files
 ```
 
-- [ ] **Step 1: failing tests**, the two helpers on two real HTTP servers with a small cookie jar: the whole way in, and exactly `id, name, email, admin` in what the F learns; signed out at the main app → its sign-in page with the way back, then the F; no right → 403 and no entry; the ticket twice, late, for another F, with another verifier; twelve exchanges at once → one; `enter` goes to the saved address whatever the query says; `to` = `//x`, `/\x`, `https://x`, a control character → `/`; a lost cookie starts again once, then says why; a second person pressing the tile replaces the first; right taken away, signed out, account gone, app removed, administrator demoted → at the next check; no answer, 503, 423, HTML with status 200 → stays until 8 hours after the last yes and asks at most every 30 seconds; SYSTEM_URL unset, malformed, with a trailing slash; adding an app: code and name from the F, an address pasted with a path, no redirect followed, too large, not an F, not connected.
-- [ ] **Step 2:** `node --test tests/freestyle.test.mjs` fails: no such files. **Step 3: implement.** **Step 4:** passes. **Step 5:** commit.
+- [x] **Step 1: failing tests**, the two helpers on two real HTTP servers with a small cookie jar: the whole way in, and exactly `id, name, email, admin` in what the F learns; signed out at the main app → its sign-in page with the way back, then the F; no right → 403 and no entry; the ticket twice, late, for another F, with another verifier; twelve exchanges at once → one; `enter` goes to the saved address whatever the query says; `to` = `//x`, `/\x`, `https://x`, a control character → `/`; a lost cookie starts again once, then says why; a second person pressing the tile replaces the first; right taken away, signed out, account gone, app removed, administrator demoted → at the next check; no answer, 503, 423, HTML with status 200 → stays until 8 hours after the last yes and asks at most every 30 seconds; SYSTEM_URL unset, malformed, with a trailing slash; adding an app: code and name from the F, an address pasted with a path, no redirect followed, too large, not an F, not connected, in the menu at another address already; moving one; the main app down at the door → the F's own page; a request that is not the browser asking for a page → 406 from both, and no way in from the guard.
+- [x] **Step 2:** `node --test tests/freestyle.test.mjs` fails: no such files. **Step 3: implement.** **Step 4:** passes. **Step 5:** commit.
 
 ### Task 5: The skill says how to wire it
 
 **Files:** Create `cmd/server/skillassets/references/freestyle-apps.md`. Modify `cmd/server/skillassets/SKILL.md`, `cmd/server/skillassets/references/system-modules.md`, `cmd/server/builtin_skill.go`. Test `cmd/server/builtin_skill_test.go`.
 
-- [ ] **Step 1: failing test** `TestBuiltinSkillShipsTheFreestyleEntrance`: the reference is shipped and listed in SKILL.md; it covers `freestyle.json`, `SYSTEM_URL`, `f01_`, `systemUserId`, `never by e-mail`, `reserve administrator`, `SameSite=Lax`, `allowWrites`, `/api/freestyle/exchange`, `/api/freestyle/check`, `/api/freestyle/start`, `new tab`, `may enter`, `signOut`, `10 minutes`, `8 hours`, `never localhost`; `system-modules.md` names the Freestyle group, the reference, and that an F is never in the registry.
-- [ ] **Step 2:** fails. **Step 3:** write it; every code sample is one that ran in the rehearsal of Task 8. **Step 4:** `go test ./cmd/server` passes. **Step 5:** commit.
+- [x] **Step 1: failing test** `TestBuiltinSkillShipsTheFreestyleEntrance`: the reference is shipped and listed in SKILL.md; it covers `freestyle.json`, `SYSTEM_URL`, `f01_`, `systemUserId`, `never by e-mail`, `reserve administrator`, `SameSite=Lax`, `allowWrites`, `/api/freestyle/exchange`, `/api/freestyle/check`, `/api/freestyle/start`, `new tab`, `may enter`, `signOut`, `10 minutes`, `8 hours`, `never localhost`; `system-modules.md` names the Freestyle group, the reference, and that an F is never in the registry.
+- [x] **Step 2:** fails. **Step 3:** write it; every code sample is one that ran in the rehearsal of Task 8. **Step 4:** `go test ./cmd/server` passes. **Step 5:** commit.
 
 ### Task 6: The release check tries the entrance
 
 **Files:** Modify both `verify-delivery.mjs`. Test `tests/delivery.test.mjs`.
 
-**Interfaces:** Produces `readFreestyle(cwd)`, `FAKE_SYSTEM_SERVER`, `walkEntrance({ app, system, fetchImpl })`, `freestyleVerdict(freestyle, seen) → string | null`, `hasFreestyleMain(cwd)`, `freestyleMainVerdict(seen) → string | null`.
+**Interfaces:** Produces `readFreestyle(cwd)`, `FAKE_SYSTEM_SERVER`, `walkEntrance({ app, system, fetchImpl })`, `freestyleVerdict(freestyle, seen) → string | null`, `hasFreestyleMain(cwd)`, `askFreestyleMain({ app, fetchImpl })`, `freestyleMainVerdict(seen) → string | null`, `appCodeHas(cwd, pattern)`.
 
-- [ ] **Step 1: failing tests.** The stand-in lets the shipped F helper in over real HTTP; the verdict refuses: `about` with another code, not connected, `/` served without the entrance, a second trip through the entrance, a cookie without the prefix, `SameSite=Strict`; for a main app: a 401, a redirect or a 423 from `check`, an `enter` that answers a signed-out person with anything but its sign-in page and the way back.
-- [ ] **Step 2:** fail. **Step 3: implement**; copy the file to its twin. **Step 4:** `node --test tests/delivery.test.mjs` and `go test ./internal/buildstep -run Verif` pass. **Step 5:** commit.
+- [x] **Step 1: failing tests.** The stand-in lets the shipped F helper in over real HTTP; the verdict refuses: `about` with another code, not connected, `/` served without the entrance, a second trip through the entrance, a cookie without the prefix, `SameSite=Strict`; for a main app: a 401, a redirect or a 423 from `check`, an `enter` that answers a signed-out person with anything but its sign-in page and the way back.
+- [x] **Step 2:** fail. **Step 3: implement**; copy the file to its twin. **Step 4:** `node --test tests/delivery.test.mjs` and `go test ./internal/buildstep -run Verif` pass. **Step 5:** commit.
 
 ### Task 7: The written contract
 
 **Files:** Modify `docs/crn-integration-contract.md` (the system section), `README.md` (regression checks).
 
-- [ ] Say what an F's request is, where it is queued, what the reply holds, what re-sending does, and the instruction that gives an already delivered main app its Freestyle part. Commit.
+- [x] Say what an F's request is, where it is queued, what the reply holds, what re-sending does, and the instruction that gives an already delivered main app its Freestyle part. Commit.
 
 ### Task 8: Rehearsal in two real Next.js apps
 
 Not committed: two small apps in the scratchpad, wired exactly as the reference says, on one machine, in a real browser: every row of the spec's table, the reserve account with the main app stopped, and both sessions side by side.
 
-- [ ] Fix the helpers (test first) and the samples with what it shows. Then the full suites: `go test ./...`, `node --test tests/*.test.mjs`.
+- [x] Fix the helpers (test first) and the samples with what it shows. Then the full suites: `go test ./...`, `node --test tests/*.test.mjs`.

@@ -27,7 +27,7 @@ Agreed with the owner:
 | Has no right to F-01 | No tile, and the address does not let them in |
 | The right is taken away while they work | Out of the F within 10 minutes |
 | Signs out of the main app | Out of the F too, within 10 minutes |
-| The main app is down | People in the F stay up to 8 hours, nobody new enters, the administrator uses the reserve account |
+| The main app is down | People in the F stay up to 8 hours, nobody new enters: they are told so on the F's own page, where the administrator goes in with the reserve account |
 
 Not now: a system of F apps without B-01, people without an account in the main app, turning
 a module already sent as B or C into an F, and an F exchanging data with other modules.
@@ -51,7 +51,7 @@ F  GET  /api/freestyle/about     200 { code, name, connected }           connect
 F  GET  /api/freestyle/start     303 main /api/freestyle/enter?app&state&challenge   (?to=/path to come back to)
 M  GET  /api/freestyle/enter     303 F /api/freestyle/callback?ticket&state · sign-in page · 403 page
 F  GET  /api/freestyle/callback  303 /path, signed in
-M  POST /api/freestyle/exchange  { app, ticket, verifier } → 200 { user: { id, name, email, admin }, grant } · 403
+M  POST /api/freestyle/exchange  { app, ticket, verifier } → 200 { user: { id, name, email, admin }, grant } · 403 { error: 'refused' }
 M  POST /api/freestyle/check     { app, grant } → 200 { active: true, user } · 200 { active: false }
 ```
 
@@ -62,12 +62,22 @@ M  POST /api/freestyle/check     { app, grant } → 200 { active: true, user } �
   browser that started: `start` keeps a random `state` and `verifier` in a short httpOnly
   cookie, sends only the verifier's hash, and the exchange needs the verifier.
 - **Redirects.** `enter` goes only to the address saved in A-02. `callback` goes only to a path
-  of the F itself.
+  of the F itself. They are 303: a 307 would send a form on to the next address as a POST.
+- **Only the browser itself is let through the entrance.** `start` and `enter` answer 406 to a
+  request that does not ask for a page, and the F's guard asks `wayIn`, which sends only such a
+  request to `start`; a call of the app's own gets 401 and its page reloads. Next.js fetches
+  where a server action redirects to and shows what it found: without this rule, somebody who
+  had just signed in at the main app was shown its sign-in page again.
+- **The main app is asked before the person leaves the F.** `start` first calls `check`: with the
+  main app down the person stays on a page of the F that says so, not on a dead address.
+- **An address is changed on purpose.** Adding an F that is in the menu at another address is
+  refused, or a site that claims to be F-01 would be told who people are. `move` does it, by code.
 - **A lost cookie** (the F reached under another name than the saved one, a sign-in that took
   too long) starts again once, by itself; the second time the person sees why.
 - **The grant** is what the F keeps in its session and shows to `check`. The F asks at most every
   5 minutes, before serving. A "no" ends the session. No answer, or anything that is not an
-  answer, is not a "no": the person stays until 8 hours after the last "yes".
+  answer, is not a "no": the person stays until 8 hours after the last "yes". The next question
+  waits 30 seconds, for everybody when nothing answered at all, else for that person alone.
 - **Signing out** of the main app ends the entries made from that session. A session that merely
   expires does not: a person working in an F does not touch the main app for hours.
 - **People** are matched by the main app's user id only, never by e-mail: an e-mail match would
@@ -96,10 +106,11 @@ M  POST /api/freestyle/check     { app, grant } → 200 { active: true, user } �
   Freestyle part of A-01 and A-02 from its first build; a system already delivered gets it
   when a change asks for it.
 - **The release check** enters an F through a stand-in main app and refuses a build that does
-  not let the person in, asks for a second sign-in, or sets a cookie without its prefix. For
-  a main app that has the Freestyle part it checks that `exchange` and `check` answer without
-  a session and while read-only: a guard in front of them would put everybody out of every F
-  after 8 hours, and nothing else would show it.
+  not let the person in, asks for a second sign-in, sends its own calls through the entrance,
+  sets a cookie without its prefix, or never asks whether people may stay. For a main app that
+  has the Freestyle part it checks that `exchange` and `check` answer without a session and
+  while read-only: a guard in front of them would put everybody out of every F after 8 hours,
+  and nothing else would show it.
 
 ## Left to the builder of each app
 
