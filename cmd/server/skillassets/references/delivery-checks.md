@@ -17,6 +17,8 @@ Browser cases must cover wired routes/empty states, a create→read→update→d
 
 The verifier creates temporary images, containers and a private Docker network, then removes its own resources. Host application secrets are not inherited by child commands. The verifier has a 15-minute budget and kills its child process group on cancel. It records command outcomes and test counts, not a claim of comprehensive semantic correctness. On failure inspect the cause, repair at most twice and rerun. Never weaken or skip a test merely to pass. If Docker/browser tooling is missing, fail with that dependency clearly identified.
 
+A Freestyle module (`freestyle.json` at the root) also runs with `SYSTEM_URL` set to a stand-in main app, over plain http. Signed out, the verifier opens `/` as a browser does, is let in at the stand-in, and must land on the app's first page signed in; its cookies, and the 401 a call of the app's own gets, are checked on the way. A main app that carries `freestyle-main.mjs` is asked what the modules' servers ask it, without a session, once while active and once while read-only. `freestyle-apps.md` says how both sides are built.
+
 ## External PostgreSQL over TLS only
 
 Use this mode only when the request asks for it. The image then only talks to a database outside the container over TLS, and never runs without TLS. Declare it in `crn-delivery.json`:

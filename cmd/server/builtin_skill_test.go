@@ -124,3 +124,42 @@ func TestBuiltinSkillShipsTheSystemLayout(t *testing.T) {
 		}
 	}
 }
+
+// TestBuiltinSkillShipsTheFreestyleEntrance: an F's prompt and a system's prompt
+// (internal/jobs/system.go) send the agent to references/freestyle-apps.md, which has it
+// copy the entrance's two files. The skill has to carry all three, list the reference, and
+// say the rules the entrance leans on; system-modules.md has to say where an F shows and
+// that it is no module of the registry.
+func TestBuiltinSkillShipsTheFreestyleEntrance(t *testing.T) {
+	const rel = "references/freestyle-apps.md"
+	for _, file := range []string{rel, "assets/freestyle-main.mjs", "assets/freestyle-app.mjs"} {
+		if strings.TrimSpace(builtinSkillFiles[file]) == "" {
+			t.Errorf("%s is not shipped with fitt-build", file)
+		}
+	}
+	if !strings.Contains(builtinSkillBody, "`"+rel+"`") {
+		t.Errorf("SKILL.md does not list %s under Read what applies", rel)
+	}
+	for body, rules := range map[string][]string{
+		rel: {"freestyle.json", "SYSTEM_URL", "never localhost", "never by e-mail", "systemUserId", "reserve administrator",
+			// Two apps on one machine share cookies, and people arrive from another site.
+			"f01_", "`SameSite=Lax`",
+			// The modules' servers call the main app without a session, read-only or not.
+			"/api/freestyle/exchange", "/api/freestyle/check", "/api/freestyle/start", "allowWrites",
+			// What the rehearsal of 25 Dec 2026 found: only a browser asking for a page is sent
+			// through the entrance, and never with a 307, which sends a form on as a POST.
+			"wayIn", "303, never 307", "401", "location.reload()",
+			"stillIn", "signOut", "localPath(next)",
+			// What people were promised.
+			"new tab", "may enter", "within 10 minutes", "up to 8 hours"},
+		"references/system-modules.md": {`headed "Freestyle"`, "`" + "freestyle-apps.md" + "`", "An F is never in the registry"},
+		// What the release check tries, so that a failure names something the agent has read.
+		"references/delivery-checks.md": {"freestyle.json", "freestyle-main.mjs", "stand-in main app"},
+	} {
+		for _, rule := range rules {
+			if !strings.Contains(builtinSkillFiles[body], rule) {
+				t.Errorf("%s does not cover %q", body, rule)
+			}
+		}
+	}
+}

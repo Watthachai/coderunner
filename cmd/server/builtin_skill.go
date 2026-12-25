@@ -79,6 +79,15 @@ var refSystemModules string
 //go:embed skillassets/references/app-version.md
 var refAppVersion string
 
+//go:embed skillassets/references/freestyle-apps.md
+var refFreestyleApps string
+
+//go:embed skillassets/assets/freestyle-main.mjs
+var assetFreestyleMain string
+
+//go:embed skillassets/assets/freestyle-app.mjs
+var assetFreestyleApp string
+
 var builtinSkillFiles = map[string]string{
 	"references/auth-and-bootstrap.md": refAuthBootstrap,
 	"references/delivery-checks.md":    refDeliveryChecks,
@@ -94,6 +103,9 @@ var builtinSkillFiles = map[string]string{
 	"references/test-cases.md":         refTestCases,
 	"references/system-modules.md":     refSystemModules,
 	"references/app-version.md":        refAppVersion,
+	"references/freestyle-apps.md":     refFreestyleApps,
+	"assets/freestyle-main.mjs":        assetFreestyleMain,
+	"assets/freestyle-app.mjs":         assetFreestyleApp,
 	"assets/Dockerfile":                assetDockerfile,
 	"assets/.dockerignore":             assetDockerignore,
 }

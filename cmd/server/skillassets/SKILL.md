@@ -18,6 +18,7 @@ A build is one unattended job with a bounded implement → verify → repair loo
 - `references/app-version.md`: the version line at the bottom of every page, from the `app-version.json` CRN writes at every build. Required on every build and edit.
 - `references/test-cases.md`: requirement-linked customer acceptance instructions. Keep results not actually executed blank.
 - `references/system-modules.md`: a customer system of several FITT Builder modules (B-01, B-02, …, and consult modules C-01, …) in one app — the module menu (A-01), users and rights per module (A-02), each module's routes, folder and tables. Required when the prompt says SYSTEM or the change adds or updates a module.
+- `references/freestyle-apps.md`: a Freestyle module (F-01, F-02, …), an app of its own that people open from their system's menu, and the main app's side of that entrance. Required when `freestyle.json` is at the root, the prompt says FREESTYLE MODULE or SYSTEM, or the change asks for the Freestyle part.
 
 ## Establish scope before writing
 
