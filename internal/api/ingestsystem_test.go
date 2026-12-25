@@ -200,6 +200,70 @@ func TestIngestQueuesAConsultModuleOnTheBaseProject(t *testing.T) {
 	}
 }
 
+// A Freestyle module (F-01, …) is an app of its own: its job runs on its own project, in
+// its own repository, whether or not B-01 was ever sent.
+func TestIngestQueuesAnFOnItsOwnProject(t *testing.T) {
+	c := newSystemCase()
+	base, module := uuid.New(), uuid.New()
+	w := c.post(t, ingest(c.org, module, "Room Booking", system(base, module, "F-01")))
+	if w.Code != 202 {
+		t.Fatalf("ingest: %d %s", w.Code, w.Body.String())
+	}
+	got := c.jobs.queued[0]
+	if got.project != module {
+		t.Errorf("F-01's job on %s, want on its own project %s", got.project, module)
+	}
+	if got.payload["mode"] != "system_module" {
+		t.Errorf("mode = %v, want system_module: the job tells an F by its system block", got.payload["mode"])
+	}
+	if c.store.projects[module] == nil {
+		t.Errorf("F-01's project was not created")
+	}
+	if c.store.projects[base] != nil {
+		t.Errorf("the base project was created for an F: B-01 has not been sent")
+	}
+	var reply map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &reply)
+	if reply["project_id"] != module.String() || reply["module"] != "F-01" {
+		t.Errorf("reply project_id %v module %v, want the F's own project %s and F-01", reply["project_id"], reply["module"], module)
+	}
+}
+
+// The branch comes from the project's stored name, so an F renamed in FITT Builder is still
+// built into the repository it already has.
+func TestAnFSentAgainKeepsItsStoredName(t *testing.T) {
+	c := newSystemCase()
+	base, module := uuid.New(), uuid.New()
+	c.store.projects[module] = &domain.Project{ID: module, OrgID: c.org, Name: "Room Booking"}
+	if w := c.post(t, ingest(c.org, module, "Meeting Rooms", system(base, module, "F-01"))); w.Code != 202 {
+		t.Fatalf("ingest: %d %s", w.Code, w.Body.String())
+	}
+	if got := c.jobs.queued[0].payload["name"]; got != "Room Booking" {
+		t.Errorf("name = %v, want the stored one", got)
+	}
+}
+
+// An F is listed in its own request only. In any other list the main app's build would be
+// told to make it a module of the main app.
+func TestIngestRefusesAnFInAnotherModulesList(t *testing.T) {
+	for _, code := range []string{"B-02", "F-01"} {
+		t.Run(code, func(t *testing.T) {
+			c := newSystemCase()
+			base, module := uuid.New(), uuid.New()
+			c.store.projects[base] = &domain.Project{ID: base, OrgID: c.org, Name: "HR"}
+			sys := system(base, module, code)
+			sys["modules"] = append(sys["modules"].([]map[string]any), map[string]any{"code": "F-02", "name": "อีกแอป", "project_id": uuid.NewString()})
+			w := c.post(t, ingest(c.org, module, "BOM", sys))
+			if w.Code != 400 || !strings.Contains(w.Body.String(), "F-02") {
+				t.Errorf("got %d %s, want 400 naming F-02", w.Code, w.Body.String())
+			}
+			if len(c.jobs.queued) != 0 {
+				t.Errorf("nothing may be queued")
+			}
+		})
+	}
+}
+
 func TestIngestRefusesABadSystemBlock(t *testing.T) {
 	base, module := uuid.New(), uuid.New()
 	cases := map[string]func(map[string]any){

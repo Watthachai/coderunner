@@ -19,6 +19,10 @@ import (
 // request on the base project so the system's builds run one at a time on its
 // branch (handleIngest), and the job decides when it runs whether this is the
 // first build of B-01 or a module edit of the system repo (internal/jobs).
+//
+// A Freestyle module (F-01, F-02, …) is not part of that repo. It is an app of its
+// own that the customer opens from the system's menu, so its request takes the
+// ordinary path: its own project, its own repo, no wait for B-01.
 
 // systemModule is one entry of the system's menu. The ingest's own module
 // carries no project_id: it is the request's project.
@@ -36,18 +40,22 @@ type systemSpec struct {
 	Modules       []systemModule `json:"modules"`
 }
 
-// A module is B-NN, or C-NN for a consult module (a module like any other,
-// numbered on its own and listed after the B modules).
-var moduleCode = regexp.MustCompile(`^[BC]-\d{2}$`)
+// A module is B-NN, C-NN for a consult module (a module like any other,
+// numbered on its own and listed after the B modules), or F-NN for a Freestyle
+// module (an app of its own).
+var moduleCode = regexp.MustCompile(`^[BCF]-\d{2}$`)
+
+// freestyle reports whether the module is an app of its own.
+func (m systemModule) freestyle() bool { return strings.HasPrefix(m.Code, "F-") }
 
 // validateSystem checks a system block against the request's project and
-// returns the base project — where the job is queued.
+// returns the project the job is queued on: the base, or an F's own.
 func validateSystem(s *systemSpec, projectID uuid.UUID) (uuid.UUID, error) {
 	if strings.TrimSpace(s.ID) == "" || strings.TrimSpace(s.Name) == "" {
 		return uuid.Nil, errors.New("system: id and name are required")
 	}
 	if !moduleCode.MatchString(s.Module.Code) {
-		return uuid.Nil, fmt.Errorf("system: module code %q is not B-NN or C-NN", s.Module.Code)
+		return uuid.Nil, fmt.Errorf("system: module code %q is not B-NN, C-NN or F-NN", s.Module.Code)
 	}
 	base, err := uuid.Parse(s.BaseProjectID)
 	if err != nil || base == uuid.Nil {
@@ -57,7 +65,10 @@ func validateSystem(s *systemSpec, projectID uuid.UUID) (uuid.UUID, error) {
 	var self, hasBase bool
 	for _, m := range s.Modules {
 		if !moduleCode.MatchString(m.Code) || seen[m.Code] {
-			return uuid.Nil, fmt.Errorf("system: module code %q is not B-NN or C-NN, or repeats", m.Code)
+			return uuid.Nil, fmt.Errorf("system: module code %q is not B-NN, C-NN or F-NN, or repeats", m.Code)
+		}
+		if m.freestyle() && m.Code != s.Module.Code {
+			return uuid.Nil, fmt.Errorf("system: %s is an app of its own; only its own request lists it", m.Code)
 		}
 		seen[m.Code] = true
 		id, err := uuid.Parse(m.ProjectID)
@@ -72,6 +83,9 @@ func validateSystem(s *systemSpec, projectID uuid.UUID) (uuid.UUID, error) {
 	}
 	if !hasBase {
 		return uuid.Nil, errors.New("system: the base project is not in the system's modules")
+	}
+	if s.Module.freestyle() {
+		return projectID, nil
 	}
 	return base, nil
 }

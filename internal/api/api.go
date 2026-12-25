@@ -1105,15 +1105,16 @@ func (s *server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// A module of a customer system builds in the system's repo: every module
-	// but the first is queued on the first one's project (system.go).
+	// but the first is queued on the first one's project. An F is an app of its
+	// own and is queued on its own project, like B-01 (system.go).
 	if body.System != nil {
-		base, err := validateSystem(body.System, projectID)
+		target, err := validateSystem(body.System, projectID)
 		if err != nil {
 			s.writeError(w, r, http.StatusBadRequest, err.Error())
 			return
 		}
-		if base != projectID {
-			s.ingestModule(w, r, body, orgID, base)
+		if target != projectID {
+			s.ingestModule(w, r, body, orgID, target)
 			return
 		}
 	}
@@ -1173,7 +1174,7 @@ func (s *server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.writeJSON(w, r, http.StatusAccepted, withFTCDV(map[string]any{
+	reply := map[string]any{
 		"project_id": projectID,
 		"job_id":     job.ID,
 		"build_no":   job.BuildNo,
@@ -1181,7 +1182,11 @@ func (s *server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		"git_remote": s.gitRemote,
 		"git_branch": "crn/" + branchSlug(body.Name) + "-" + projectID.String()[:8],
 		"status":     job.Status,
-	}, withheld))
+	}
+	if body.System != nil && body.System.Module.freestyle() {
+		reply["module"] = body.System.Module.Code // project_id is the F's own: its later edits go there
+	}
+	s.writeJSON(w, r, http.StatusAccepted, withFTCDV(reply, withheld))
 }
 
 // editProjectBody is the POST /internal/projects/{id}/edit payload: a free-text
