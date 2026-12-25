@@ -103,6 +103,93 @@ export function versionVerdict(pageHtml, stamp) {
   const shown = new RegExp(`(?:^|[^0-9.])เวอร์ชัน ?${escape(stamp.version)} ?· ?build ?${stamp.build}(?![0-9])`);
   return shown.test(text) ? null : `Every page, the sign-in page too, must show "เวอร์ชัน ${stamp.version} · build ${stamp.build} · <build date>" at the bottom, read from app-version.json (references/app-version.md)`;
 }
+// Freestyle modules (references/freestyle-apps.md, 25 Dec 2026). A module F is an app of its
+// own that people enter from their system's main app. Each side is built on its own, so each
+// is checked against a stand-in for the other: an F's image runs with FAKE_SYSTEM_SERVER as
+// its main app, and the checker walks in as a browser would, cookies and all; a main app is
+// asked what the modules' servers ask it, without a session, also while it is read-only.
+export async function readFreestyle(cwd) {
+  const raw = await fs.readFile(path.join(cwd, 'freestyle.json'), 'utf8').catch(e => { if (e.code === 'ENOENT') return null; throw e; });
+  if (raw === null) return null;
+  let f;
+  try { f = JSON.parse(raw); } catch { f = null; }
+  if (!/^F-\d{2}$/.test(f?.code ?? '') || typeof f.name !== 'string' || !f.name.trim()) throw new Error("freestyle.json is CRN's file, written at every build: never write or edit it (references/freestyle-apps.md)");
+  return f;
+}
+export async function hasFreestyleMain(cwd) {
+  for await (const file of appSources(cwd)) if (path.basename(file) === 'freestyle-main.mjs') return true;
+  return false;
+}
+// The stand-in main app. It keeps nothing: the ticket the checker brings back is the
+// challenge the F sent, so only the browser that started can use it. Its grant is the one it
+// says yes to. It listens on 8080, not PORT, which the image sets to 3000 for Next.js.
+export const FAKE_SYSTEM_URL = 'http://main-app:8080';
+export const FAKE_SYSTEM_SERVER = `const c=require('crypto');require('http').createServer((q,s)=>{let b='';q.on('data',d=>b+=d).on('end',()=>{let a={};try{a=JSON.parse(b)}catch{}const user={id:'crn-verify',name:'CRN verify',email:'crn-verify@example.test',admin:false},grant='crn-verify-grant';const say=(n,o)=>{s.writeHead(n,{'content-type':'application/json'});s.end(JSON.stringify(o))};if(q.method==='POST'&&q.url==='/api/freestyle/check')return say(200,a.grant===grant?{active:true,user}:{active:false});if(q.method==='POST'&&q.url==='/api/freestyle/exchange')return c.createHash('sha256').update(String(a.verifier)).digest('base64url')===a.ticket?say(200,{user,grant}):say(403,{error:'refused'});say(404,{})})}).listen(Number(process.env.CRN_FAKE_SYSTEM_PORT||8080))`;
+export async function walkEntrance({ app, system, fetchImpl = fetch }) {
+  const home = new URL(app).origin, kept = new Map(), cookies = [];
+  async function step(at, accept = 'text/html,*/*;q=0.8') {
+    const url = new URL(at, app);
+    const cookie = [...kept.values()].filter(c => url.pathname === c.path || url.pathname.startsWith(c.path.endsWith('/') ? c.path : `${c.path}/`)).map(c => c.pair).join('; ');
+    const res = await fetchImpl(url, { redirect: 'manual', headers: { accept, ...(cookie && { cookie }) }, signal: AbortSignal.timeout(15000) });
+    for (const line of res.headers.getSetCookie()) {
+      const [pair, ...rest] = line.split(/;\s*/), name = pair.slice(0, pair.indexOf('='));
+      const attribute = key => rest.find(a => a.toLowerCase().startsWith(`${key}=`))?.slice(key.length + 1);
+      // Without a Path a browser keeps the cookie for the address's own folder.
+      const c = { name, pair, path: attribute('path') ?? (url.pathname.replace(/\/[^/]*$/, '') || '/'), sameSite: attribute('samesite')?.toLowerCase(), secure: rest.some(a => a.toLowerCase() === 'secure') };
+      const gone = Number(attribute('max-age')) <= 0 || Date.parse(attribute('expires') ?? '') <= Date.now();
+      if (gone) kept.delete(`${name} ${c.path}`); else { kept.set(`${name} ${c.path}`, c); cookies.push(c); }
+    }
+    const to = res.headers.get('location');
+    return { status: res.status, to: to ? new URL(to, url) : null, body: await res.text() };
+  }
+  // On through the app's own redirects, up to a page or an address of another app.
+  async function walk(at) {
+    for (let i = 0; ; i++) { const r = await step(at); if (!r.to || r.to.origin !== home || i === 10) return r; at = r.to; }
+  }
+  const seen = { cookies };
+  const about = await step('/api/freestyle/about', 'application/json');
+  seen.about = { status: about.status, body: null };
+  try { seen.about.body = JSON.parse(about.body); } catch { /* not JSON: refused below */ }
+  seen.ownCall = (await step('/', '*/*')).status;
+  const out = await walk('/');
+  const sent = out.to?.origin === system && out.to.pathname === '/api/freestyle/enter' ? out.to.searchParams : null;
+  seen.entrance = { status: out.status, to: out.to?.href ?? null, reached: sent !== null };
+  if (!sent) return seen;
+  const back = await step(`/api/freestyle/callback?${new URLSearchParams({ ticket: sent.get('challenge') ?? '', state: sent.get('state') ?? '' })}`);
+  const last = back.to?.origin === home ? await walk(back.to) : back;
+  seen.home = { status: last.status, again: last.to?.origin === system };
+  return seen;
+}
+export function freestyleVerdict(freestyle, seen) {
+  const see = '(references/freestyle-apps.md)', { status, body } = seen.about, prefix = `${freestyle.code.toLowerCase().replace('-', '')}_`;
+  if (status !== 200 || body?.code !== freestyle.code || body?.name !== freestyle.name) return `GET /api/freestyle/about must answer freestyle.about() with ${freestyle.code} and its name from freestyle.json, outside the login guard (got ${status}) ${see}`;
+  if (body.connected !== true) return `With SYSTEM_URL set the module still says it has no main app: createFreestyleApp must read it from process.env when the app runs ${see}`;
+  if (!seen.entrance.reached) return `Somebody signed out who opens / must be sent through freestyle.wayIn to the main app and back (got ${seen.entrance.status}${seen.entrance.to ? ` to ${seen.entrance.to}` : ''}) ${see}`;
+  if (seen.ownCall !== 401) return `A call of the app's own, signed out, must get 401 and never be sent on (got ${seen.ownCall}): ask freestyle.wayIn ${see}`;
+  for (const c of seen.cookies) {
+    if (!c.name.startsWith(prefix)) return `The cookie "${c.name}" could sign people out of the main app: name it with freestyle.cookieName, which starts it with ${prefix} ${see}`;
+    if (c.sameSite === 'strict') return `The cookie ${c.name} must be SameSite=Lax: with Strict people arriving from the main app are sent round for ever ${see}`;
+    if (c.secure) return `The cookie ${c.name} is Secure although ALLOW_INSECURE_COOKIES is true: over plain http a browser drops it ${see}`;
+  }
+  if (seen.home.again) return `Somebody the main app let in is sent to the entrance again: the callback must start their session, its cookie with Path=/ ${see}`;
+  return seen.home.status === 200 ? null : `Somebody the main app let in must get the app's first page (got ${seen.home.status}) ${see}`;
+}
+export async function askFreestyleMain({ app, fetchImpl = fetch }) {
+  const wayBack = `/api/freestyle/enter?${new URLSearchParams({ app: 'F-99', state: `0${'A'.repeat(22)}`, challenge: 'A'.repeat(43) })}`;
+  const post = async (what, body) => {
+    const r = await fetchImpl(`${app}/api/freestyle/${what}`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ app: 'F-99', ...body }), signal: AbortSignal.timeout(15000) });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  };
+  const enter = await fetchImpl(app + wayBack, { redirect: 'manual', headers: { accept: 'text/html,*/*;q=0.8' }, signal: AbortSignal.timeout(15000) });
+  const to = enter.headers.get('location');
+  return { check: await post('check', { grant: 'crn-verify' }), exchange: await post('exchange', { ticket: 'crn-verify', verifier: 'crn-verify' }), enter: { status: enter.status, back: Boolean(to) && [...new URL(to, app).searchParams.values()].includes(wayBack) } };
+}
+export function freestyleMainVerdict({ check, exchange, enter }) {
+  const see = '(references/freestyle-apps.md)', guard = "the modules' servers call it without a session, so outside the login guard, and in allowWrites of the service-status switch";
+  if (check.status !== 200 || check.body?.active !== false) return `POST /api/freestyle/check must answer freestyle.check(request) (got ${check.status}): ${guard} ${see}`;
+  if (exchange.status !== 403 || exchange.body?.error !== 'refused') return `POST /api/freestyle/exchange must answer freestyle.exchange(request) (got ${exchange.status}): ${guard} ${see}`;
+  return enter.back ? null : `GET /api/freestyle/enter must answer freestyle.enter(request, …) outside the login guard, which sends somebody signed out to the sign-in page with the way back (got ${enter.status}) ${see}`;
+}
 // The run-anywhere rules (references/runs-anywhere.md): the customer image must work
 // with a read-only root filesystem, writing only /tmp and the uploads directory, and
 // without any Linux capability — on a customer's hardened server and on Cloud Run.
@@ -174,18 +261,22 @@ const SCAN_SOURCE = /\.[cm]?[jt]sx?$/;
 const SCAN_TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$|^(?:playwright|vitest)\.config\./;
 const SCAN_TEST_SCRIPT = /^test[-.]/;
 const ENV_READ = /\benv(?:\.([A-Z][A-Z0-9_]*)|\[\s*['"]([A-Z][A-Z0-9_]*)['"]\s*\])/g;
+async function* appSources(dir) {
+  for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) { if (!SCAN_SKIP_DIRS.has(entry.name)) yield* appSources(path.join(dir, entry.name)); continue; }
+    if (!entry.isFile() || !SCAN_SOURCE.test(entry.name) || SCAN_TEST_FILE.test(entry.name)) continue;
+    if (path.basename(dir) === 'scripts' && SCAN_TEST_SCRIPT.test(entry.name)) continue;
+    yield path.join(dir, entry.name);
+  }
+}
 export async function appEnvNames(cwd) {
   const names = new Set();
-  async function walk(dir) {
-    for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
-      if (entry.isDirectory()) { if (!SCAN_SKIP_DIRS.has(entry.name)) await walk(path.join(dir, entry.name)); continue; }
-      if (!entry.isFile() || !SCAN_SOURCE.test(entry.name) || SCAN_TEST_FILE.test(entry.name)) continue;
-      if (path.basename(dir) === 'scripts' && SCAN_TEST_SCRIPT.test(entry.name)) continue;
-      for (const m of (await fs.readFile(path.join(dir, entry.name), 'utf8')).matchAll(ENV_READ)) names.add(m[1] ?? m[2]);
-    }
-  }
-  await walk(cwd);
+  for await (const file of appSources(cwd)) for (const m of (await fs.readFile(file, 'utf8')).matchAll(ENV_READ)) names.add(m[1] ?? m[2]);
   return [...names].sort();
+}
+export async function appCodeHas(cwd, pattern) {
+  for await (const file of appSources(cwd)) if (pattern.test(await fs.readFile(file, 'utf8'))) return true;
+  return false;
 }
 async function firstMigration(cwd) {
   const entries = await fs.readdir(path.join(cwd, 'prisma', 'migrations'), { withFileTypes: true }).catch(e => { if (e.code === 'ENOENT') return []; throw e; });
@@ -398,6 +489,8 @@ export async function verify(cwd = process.cwd(), dockerfile = fileURLToPath(new
     const runtime = await read('crn.runtime.json').catch(e => { if (e.code === 'ENOENT') throw new Error('Missing crn.runtime.json: declare the environment the app reads (references/runs-anywhere.md)'); throw e; });
     validateRuntime(runtime, await appEnvNames(cwd), await firstMigration(cwd));
     receipt.checks.push({ name: 'runtime contract', passed: true });
+    const freestyle = await readFreestyle(cwd), freestyleMain = await hasFreestyleMain(cwd);
+    if (freestyle) check('Freestyle module asks whether people may stay', await appCodeHas(cwd, /\.stillIn\(/), 'No code calls freestyle.stillIn(session): a person whose right is taken away in the main app would stay in for good (references/freestyle-apps.md)');
     receipt.lockfile_sha256 = createHash('sha256').update(await fs.readFile(path.join(cwd, 'package-lock.json'))).digest('hex');
     scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'crn-verify-'));
     await run('locked install', 'npm', ['ci', '--no-audit', '--no-fund']);
@@ -598,6 +691,21 @@ export async function verify(cwd = process.cwd(), dockerfile = fileURLToPath(new
     receipt.browser_tests = assertTestResults('browser', JSON.parse(browser));
     // options.whileAppRuns: what a caller checks against this running image before it stops.
     if (options.whileAppRuns) await options.whileAppRuns({ baseUrl: env.CRN_BASE_URL, cwd, receipt, check });
+    if (freestyle) {
+      const systemName = `crn-verify-system-${suffix}`, moduleName = `crn-verify-freestyle-${suffix}`;
+      containers.add(systemName).add(moduleName);
+      await run('start stand-in main app', 'docker', ['run', '-d', '--name', systemName, '--network', networkName, '--network-alias', 'main-app', '--entrypoint', 'node', imageName, '-e', FAKE_SYSTEM_SERVER]);
+      await run('start customer image with a main app', 'docker', ['run', '-d', '--name', moduleName, '--network', networkName, '-p', '127.0.0.1::3000', ...HARDENED_RUN, ...runtimeEnv, '-e', `SYSTEM_URL=${FAKE_SYSTEM_URL}`, '-e', 'ALLOW_INSECURE_COOKIES=true', imageName], containerEnv);
+      const moduleBase = `http://127.0.0.1:${(await run('Freestyle application port', 'docker', ['port', moduleName, '3000/tcp'])).trim().split(':').pop()}`;
+      let problem = 'The customer image did not answer with a main app';
+      for (let i = 0; i < 60 && problem && !stopped; i++) {
+        if (i) await new Promise(r => setTimeout(r, 500));
+        try { problem = freestyleVerdict(freestyle, await walkEntrance({ app: moduleBase, system: FAKE_SYSTEM_URL })); } catch {}
+      }
+      check('Freestyle entrance', !problem, problem);
+      await run('stop customer image with a main app', 'docker', ['rm', '-f', systemName, moduleName]);
+      containers.delete(systemName); containers.delete(moduleName);
+    }
     const statusName = `crn-verify-status-${suffix}`;
     containers.add(statusName);
     await run('start fake status server', 'docker', ['run', '-d', '--name', statusName, '--network', networkName, '--network-alias', 'fitt-status', '--entrypoint', 'node', imageName, '-e', FAKE_STATUS_SERVER]);
@@ -629,6 +737,10 @@ export async function verify(cwd = process.cwd(), dockerfile = fileURLToPath(new
       }
       receipt.checks.push({ name: `suspension switch while ${wanted}`, passed: !verdict });
       if (verdict) throw new Error(verdict);
+      if (freestyleMain && wanted !== 'suspended') {
+        const problem = freestyleMainVerdict(await askFreestyleMain({ app: switchBase }));
+        check(`Freestyle entrance while ${wanted}`, !problem, problem);
+      }
       if (wanted === 'active' && stamp) {
         const shown = versionVerdict(await (await fetch(switchBase, { signal: AbortSignal.timeout(15000) })).text(), stamp);
         check('app version on the page', !shown, shown);
