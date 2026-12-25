@@ -88,7 +88,30 @@ export function createFreestyleMain({ prisma, who, fetchImpl = (...args) => glob
     if (!entry || entry.appCode !== code || entry.endedAt || entry.createdAt.getTime() <= now() - ENTRY_MS) return null;
     if (!(await prisma.freestyleApp.findUnique({ where: { code } }))) return null;
     const person = await who(entry.userId, code);
-    return person ? { id: entry.userId, name: String(person.name ?? ''), email: String(person.email ?? ''), admin: person.admin === true } : null;
+    // Cut to a length the module always takes: an answer it cannot read is none.
+    return person ? { id: entry.userId, name: String(person.name ?? '').slice(0, 200), email: String(person.email ?? '').slice(0, 320), admin: person.admin === true } : null;
+  }
+
+  // Asks the site at an address which module it is. Its errors are for the administrator.
+  async function moduleAt(address) {
+    const site = siteAddress(address);
+    if (!site) throw new Error('ที่อยู่ไม่ถูกต้อง ใส่แบบ https://rooms.example.com หรือ http://192.168.1.10:3001');
+    let about = null;
+    try {
+      const answer = await fetchImpl(`${site}/api/freestyle/about`, { headers: { accept: 'application/json' }, redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT_MS) });
+      if (answer.status === 200) about = await smallJson(answer);
+    } catch (e) {
+      throw new Error(`แอปหลักเปิดที่อยู่นี้ไม่ได้ (${e?.cause?.code ?? e?.name}) ตรวจว่าแอปทำงานอยู่ และเครื่องที่ติดตั้งแอปหลักเปิด ${site} ได้`);
+    }
+    const code = about?.code, name = typeof about?.name === 'string' ? about.name.trim() : '';
+    if (!CODE.test(code) || !name) throw new Error('ที่อยู่นี้ไม่ใช่แอป Freestyle (F-01, F-02, …)');
+    if (about.connected !== true) throw new Error(`${code} ยังไม่รู้ที่อยู่ของแอปหลัก ตั้ง SYSTEM_URL ให้ ${code} แล้วลองอีกครั้ง`);
+    return { code, name, address: site };
+  }
+
+  async function inMenu(app) {
+    await prisma.freestyleApp.upsert({ where: { code: app.code }, create: app, update: { name: app.name, address: app.address } });
+    return app;
   }
 
   return {
@@ -154,26 +177,30 @@ export function createFreestyleMain({ prisma, who, fetchImpl = (...args) => glob
     },
 
     /**
-     * Puts a module in the menu, or gives one its new address: asks it for its code and name.
-     * For administrators only. Throws an Error whose message is for the administrator.
+     * Puts the module at an address in the menu. For administrators only, like move: both
+     * throw an Error whose message is for the administrator. A module that is in the menu
+     * keeps its address: people sent to another site would tell it who they are.
      * @param {unknown} address
      * @returns {Promise<{ code: string, name: string, address: string }>}
      */
     async add(address) {
-      const site = siteAddress(address);
-      if (!site) throw new Error('ที่อยู่ไม่ถูกต้อง ใส่แบบ https://rooms.example.com หรือ http://192.168.1.10:3001');
-      let about = null;
-      try {
-        const answer = await fetchImpl(`${site}/api/freestyle/about`, { headers: { accept: 'application/json' }, redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT_MS) });
-        if (answer.status === 200) about = await smallJson(answer);
-      } catch (e) {
-        throw new Error(`แอปหลักเปิดที่อยู่นี้ไม่ได้ (${e?.cause?.code ?? e?.name}) ตรวจว่าแอปทำงานอยู่ และเครื่องที่ติดตั้งแอปหลักเปิด ${site} ได้`);
-      }
-      const code = about?.code, name = typeof about?.name === 'string' ? about.name.trim() : '';
-      if (!CODE.test(code) || !name) throw new Error('ที่อยู่นี้ไม่ใช่แอป Freestyle (F-01, F-02, …)');
-      if (about.connected !== true) throw new Error(`${code} ยังไม่รู้ที่อยู่ของแอปหลัก ตั้ง SYSTEM_URL ให้ ${code} แล้วเพิ่มอีกครั้ง`);
-      await prisma.freestyleApp.upsert({ where: { code }, create: { code, name, address: site }, update: { name, address: site } });
-      return { code, name, address: site };
+      const app = await moduleAt(address);
+      const had = await prisma.freestyleApp.findUnique({ where: { code: app.code } });
+      if (had && had.address !== app.address) throw new Error(`${app.code} อยู่ในเมนูแล้วที่ ${had.address} ถ้าย้ายเครื่องแล้ว ให้เปลี่ยนที่อยู่ของ ${app.code} แทนการเพิ่มใหม่`);
+      return inMenu(app);
+    },
+
+    /**
+     * Gives a module in the menu the address it moved to.
+     * @param {string} code
+     * @param {unknown} address
+     * @returns {Promise<{ code: string, name: string, address: string }>}
+     */
+    async move(code, address) {
+      if (!(await prisma.freestyleApp.findUnique({ where: { code } }))) throw new Error(`${code} ยังไม่อยู่ในเมนู`);
+      const app = await moduleAt(address);
+      if (app.code !== code) throw new Error(`ที่อยู่นี้เป็นของ ${app.code} ไม่ใช่ ${code}`);
+      return inMenu(app);
     },
 
     /**

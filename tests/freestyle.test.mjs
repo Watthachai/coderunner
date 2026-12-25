@@ -115,7 +115,7 @@ async function startMain(t, time, { host } = {}) {
     const { pathname, searchParams } = new URL(request.url);
     const sid = read(request, 'session');
     const person = sessions.has(sid) ? { userId: sessions.get(sid), sessionId: sid } : null;
-    if (site.answer) { const other = site.answer(pathname); if (other) return other; }
+    if (site.answer) { const other = await site.answer(pathname, request); if (other) return other; }
     if (pathname === '/api/freestyle/enter') return freestyle.enter(request, person);
     if (pathname === '/api/freestyle/exchange') { asked.exchange++; return freestyle.exchange(request); }
     if (pathname === '/api/freestyle/check') { asked.check++; return freestyle.check(request); }
@@ -381,6 +381,64 @@ test('F asks at most every 5 minutes, once however many requests arrive, and eve
   assert.equal(unanswered, 2, 'asked again once 30 seconds had passed');
 });
 
+test('while the main app is gone one person in 30 seconds finds out, not each in turn', async t => {
+  let tries = 0;
+  const { time, main, f, signIn, tile } = await pair(t, { fetchImpl: (...args) => { tries++; return fetch(...args); } });
+  main.people.get('3').rights.add('F-01');
+  const one = browser(), other = browser();
+  await signIn(one, '1'); await one.open(await tile(one));
+  await signIn(other, '3'); await other.open(await tile(other));
+  await main.close();
+  time.advance(5 * MIN);
+  tries = 0;
+  for (const b of [one, other, one, other]) assert.match((await b.open(f.url)).text, /^F \//);
+  assert.equal(tries, 1);
+  time.advance(30_000);
+  await other.open(f.url);
+  await one.open(f.url);
+  assert.equal(tries, 2);
+});
+
+test('an answer about one person that makes no sense holds up nobody else\'s question', async t => {
+  const { time, main, f, signIn, tile } = await pair(t);
+  main.people.get('3').rights.add('F-01');
+  const odd = browser(), other = browser();
+  await signIn(odd, '1'); await odd.open(await tile(odd));
+  await signIn(other, '3'); await other.open(await tile(other));
+  const oddOne = [...f.sessions.values()].find(s => s.account.systemUserId === '1').grant;
+  let askedOfOdd = 0;
+  for (const answer of [() => new Response('{"active":true}'), () => { throw new Error('this row is broken'); }]) {
+    main.answer = async (path, request) => {
+      if (path !== '/api/freestyle/check' || JSON.parse(await request.clone().text()).grant !== oddOne) return null;
+      askedOfOdd++;
+      return answer();
+    };
+    time.advance(5 * MIN);
+    askedOfOdd = 0;
+    await odd.open(f.url);
+    await odd.open(f.url);
+    assert.equal(askedOfOdd, 1, 'their own question waits 30 seconds');
+    main.asked.check = 0;
+    await other.open(f.url);
+    assert.equal(main.asked.check, 1, 'the other one is asked about at once');
+  }
+  main.people.get('3').rights.delete('F-01');
+  time.advance(5 * MIN);
+  await odd.open(f.url);
+  assert.equal((await other.open(f.url)).status, 403);
+});
+
+test('a name of any length gets across', async t => {
+  const { time, main, f, signIn, tile } = await pair(t);
+  Object.assign(main.people.get('1'), { name: 'ก'.repeat(50_000), email: `${'x'.repeat(9_000)}@example.test` });
+  const b = browser();
+  await signIn(b, '1');
+  assert.match((await b.open(await tile(b))).text, /^F \/ เป็น ก{200}$/);
+  main.people.get('1').rights.delete('F-01');
+  time.advance(5 * MIN);
+  assert.equal((await b.open(f.url)).status, 403);
+});
+
 test('a ticket is good once, for a minute, for its F and for the browser that started', async t => {
   const { time, main, signIn } = await pair(t);
   const b = browser();
@@ -593,7 +651,7 @@ test('the main app\'s address may end in a slash; one that is no address is name
   const b = browser();
   await b.step(`${main.url}/login?as=1&next=/`, { method: 'POST' });
   const f = await startF(t, time, { env: { SYSTEM_URL: ` ${main.url}/ `, ALLOW_INSECURE_COOKIES: 'true' } });
-  await main.freestyle.add(f.url);
+  await main.freestyle.move('F-01', f.url);
   assert.equal((await b.open(f.url)).text, 'F / เป็น สมชาย ใจดี');
   for (const wrong of ['erp.example.test', 'ftp://erp.example.test', 'http://']) {
     const g = await startF(t, time, { env: { SYSTEM_URL: wrong } });
@@ -630,10 +688,25 @@ test('adding an F: the main app asks it for its code and name', async t => {
     ['F-01', 'จองห้องประชุม', `${f.url}/api/freestyle/start`], ['F-02', 'ทะเบียนรถ', `${second.url}/api/freestyle/start`],
   ]);
   assert.deepEqual((await main.freestyle.appsFor('1')).map(a => a.code), ['F-01'], 'only what they may enter');
-  // Moved to another machine: added again, the same F at its new address.
-  const moved = await startF(t, time, { env });
-  await main.freestyle.add(moved.url);
-  assert.deepEqual(main.prisma.freestyleApp.rows.map(a => a.address).sort(), [moved.url, second.url].sort());
+  // The name follows the app's.
+  main.prisma.freestyleApp.rows[0].name = 'ชื่อเก่า';
+  assert.equal((await main.freestyle.add(f.url)).name, 'จองห้องประชุม');
+  assert.equal(main.prisma.freestyleApp.rows[0].name, 'จองห้องประชุม');
+});
+
+test('a module in the menu gets another address only when an administrator says it moved', async t => {
+  const { main, f, time, env } = await pair(t);
+  const other = await startF(t, time, { env });
+  const second = await startF(t, time, { code: 'F-02', name: 'ทะเบียนรถ', env });
+  const addresses = () => main.prisma.freestyleApp.rows.map(a => `${a.code} ${a.address}`);
+  // Another site that says it is F-01: people sent there would hand it who they are.
+  await assert.rejects(main.freestyle.add(other.url), e => { assert.ok(e.message.includes('F-01') && e.message.includes(f.url), e.message); return true; });
+  assert.deepEqual(addresses(), [`F-01 ${f.url}`]);
+  await assert.rejects(main.freestyle.move('F-01', second.url), /F-02.*ไม่ใช่ F-01/);
+  await assert.rejects(main.freestyle.move('F-02', second.url), /F-02 ยังไม่อยู่ในเมนู/);
+  assert.deepEqual(addresses(), [`F-01 ${f.url}`]);
+  assert.deepEqual(await main.freestyle.move('F-01', `${other.url}/login`), { code: 'F-01', name: 'จองห้องประชุม', address: other.url });
+  assert.deepEqual(addresses(), [`F-01 ${other.url}`]);
 });
 
 test('adding refuses what is not a connected F, in words an administrator can act on', async t => {

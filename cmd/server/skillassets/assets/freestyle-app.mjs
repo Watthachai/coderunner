@@ -92,7 +92,10 @@ function wayBack(value) {
 export function createFreestyleApp({ code, name, signInPath = '/login', env = process.env, fetchImpl = (...args) => globalThis.fetch(...args), now = Date.now }) {
   const cookieName = what => `${code.toLowerCase().replace('-', '')}_${what}`;
   const asking = new Map(); // one question per person at a time, however many requests wait for it
-  let retryAt = -Infinity;
+  // When to ask again after no answer: about anybody while nothing answers at all, so that not
+  // each person waits in turn; else about that one person, so that nobody holds up another.
+  let anybodyAt = -Infinity;
+  const personAt = new Map();
 
   // The main app's address: null when unset, "" when it is set to something that is none.
   function systemUrl() {
@@ -197,13 +200,14 @@ export function createFreestyleApp({ code, name, signInPath = '/login', env = pr
       if (!grant) return { active: true };
       const since = now() - new Date(checkedAt ?? NaN).getTime();
       if (since < ASK_MS) return { active: true };
-      if (now() >= retryAt) {
+      if (now() >= Math.max(anybodyAt, personAt.get(grant) ?? -Infinity)) {
         if (!asking.has(grant)) asking.set(grant, ask('check', { app: code, grant }, WORK_WAIT_MS).finally(() => asking.delete(grant)));
         const { status, body } = await asking.get(grant);
         const user = personIn(body);
         if (status === 200 && body?.active === false) return { active: false };
         if (status === 200 && body?.active === true && user) return { active: true, checkedAt: new Date(now()), user };
-        retryAt = now() + RETRY_MS;
+        for (const [g, at] of personAt) if (at <= now()) personAt.delete(g);
+        if (status) personAt.set(grant, now() + RETRY_MS); else anybodyAt = now() + RETRY_MS;
       }
       return { active: since < STAY_MS };
     },
