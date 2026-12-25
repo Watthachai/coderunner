@@ -166,7 +166,7 @@ async function startF(t, time, { code = 'F-01', name = 'จองห้องป
       if (!still.active) sessions.delete(sid);
     }
     const now = sessions.get(sid);
-    if (!now) return go(`/api/freestyle/start?to=${encodeURIComponent(pathname + search)}`);
+    if (!now) { const way = entrance.wayIn(request); return way ? go(way) : new Response('{"error":"signed_out"}', { status: 401 }); }
     return text(`F ${pathname + search} เป็น ${now.account.name}${now.account.systemAdmin ? ' (ผู้ดูแล)' : ''}`);
   }, host));
   return Object.assign(site, { entrance, accounts, sessions, learned });
@@ -554,6 +554,50 @@ test('after coming in nobody is sent round again, or to another site', async t =
   }
 });
 
+test('only the browser asking for a page is sent to the entrance; the app\'s own calls are refused', async t => {
+  const { main, f } = await pair(t);
+  const b = browser();
+  const page = await b.step(`${f.url}/rooms/12?day=1&q=a b`);
+  assert.equal(page.status, 303);
+  assert.equal(new URL(page.to, f.url).searchParams.get('to'), '/rooms/12?day=1&q=a%20b');
+  // A form sent before the page's scripts are there is the browser asking, too.
+  assert.equal((await b.step(`${f.url}/rooms/12`, { method: 'POST', headers: { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' } })).status, 303);
+  // A link fetched ahead, a server action, fetch: sent on, they would end on another site, and
+  // a long list of links would leave a cookie each.
+  main.asked.check = 0;
+  for (const accept of ['*/*', 'text/x-component', 'application/json', '']) {
+    const own = await b.step(`${f.url}/rooms/12`, { headers: { accept } });
+    assert.equal(own.status, 401, accept);
+    assert.equal(own.to, null);
+  }
+  assert.equal(main.asked.check, 0);
+  assert.deepEqual(b.cookies('127.0.0.1'), []);
+});
+
+// Next.js fetches the page a server action's redirect leads to, on the server, and shows the
+// browser what it got. Let through, that call would go out to F and back to the sign-in page,
+// which is what somebody who had just signed in would see. Refused, it sends the browser.
+test('the entrance is for the browser itself: a call made ahead of it is refused and leaves nothing', async t => {
+  const { main, f, signIn, tile } = await pair(t);
+  const b = browser();
+  await signIn(b, '1');
+  const start = await b.step(await tile(b));
+  const cookies = b.cookies('127.0.0.1');
+  main.asked.check = 0;
+  for (const accept of ['text/x-component', '*/*', '']) {
+    for (const address of [start.to, `${f.url}/api/freestyle/start`]) {
+      const early = await b.step(address, { headers: { accept, rsc: '1' } });
+      assert.equal(early.status, 406, `${accept} ${address}`);
+      assert.equal(early.to, null);
+      assert.match(early.headers.get('content-type'), /^text\/plain/);
+    }
+  }
+  assert.equal(main.prisma.freestyleEntry.rows.length, 0);
+  assert.equal(main.asked.check, 0);
+  assert.deepEqual(b.cookies('127.0.0.1'), cookies);
+  assert.equal((await b.open(start.to)).text, 'F / เป็น สมชาย ใจดี', 'the browser then goes the same way itself');
+});
+
 test('a lost cookie starts again by itself once, then says why', async t => {
   const { main, f, signIn, tile } = await pair(t);
   const b = browser();
@@ -567,7 +611,7 @@ test('a lost cookie starts again by itself once, then says why', async t => {
   // A browser that never sends them back: told, not sent round for ever.
   const walk = async (address, cookies) => {
     for (let i = 0, next = address; i < 12; i++) {
-      const res = await fetch(next, { redirect: 'manual', headers: { cookie: next.startsWith(main.url) ? cookies : '' } });
+      const res = await fetch(next, { redirect: 'manual', headers: { accept: 'text/html', cookie: next.startsWith(main.url) ? cookies : '' } });
       if (!res.headers.get('location')) return { status: res.status, text: await res.text() };
       next = new URL(res.headers.get('location'), next).href;
     }

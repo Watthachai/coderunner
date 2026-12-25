@@ -25,6 +25,10 @@ const hash = value => createHash('sha256').update(value).digest('base64url');
 const random = () => randomBytes(32).toString('base64url');
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 const redirect = location => new Response(null, { status: 303, headers: { location, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
+// The browser asking for a page, not a call made for it: Next.js fetches the page a sign-in
+// leads to before it sends the browser, and would show what it met on the other site.
+const byBrowser = request => Boolean(request.headers.get('accept')?.includes('text/html'));
+const notByBrowser = () => new Response('Open this address in a browser.', { status: 406, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
 const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 function page(status, title, message) {
@@ -125,6 +129,7 @@ export function createFreestyleMain({ prisma, who, fetchImpl = (...args) => glob
      * @returns {Promise<Response>}
      */
     async enter(request, person, signIn = '/login?next=') {
+      if (!byBrowser(request)) return notByBrowser();
       const url = new URL(request.url);
       const [code, state, challenge] = ['app', 'state', 'challenge'].map(k => url.searchParams.get(k) ?? '');
       if (!CODE.test(code) || !/^[\w-]{20,64}$/.test(state) || !/^[\w-]{43}$/.test(challenge)) {

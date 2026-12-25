@@ -30,6 +30,10 @@ const START = '/api/freestyle/start';
 const STATE = /^[01][\w-]{22}$/; // 1: this start is the second try
 
 const hash = value => createHash('sha256').update(value).digest('base64url');
+// The browser asking for a page, not a call made for it: Next.js fetches the page a sign-in
+// leads to before it sends the browser, and would show what it met on the other site.
+const byBrowser = request => Boolean(request.headers.get('accept')?.includes('text/html'));
+const notByBrowser = () => new Response('Open this address in a browser.', { status: 406, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
 const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 function page(status, title, message, detail, links) {
@@ -135,8 +139,22 @@ export function createFreestyleApp({ code, name, signInPath = '/login', env = pr
     /** GET /api/freestyle/about. @returns {Response} */
     about: () => new Response(JSON.stringify({ code, name, connected: Boolean(systemUrl()) }), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } }),
 
+    /**
+     * For a request nobody is signed in for: the path of this app to send the browser to, or
+     * null when it is a call of the app's own (a link fetched ahead, a server action, fetch).
+     * Answer those 401: sent on, they would end on another site and fail without a word.
+     * @param {Request} request
+     * @returns {string | null}
+     */
+    wayIn(request) {
+      if (!byBrowser(request)) return null;
+      const { pathname, search } = new URL(request.url);
+      return startPath(pathname + search);
+    },
+
     /** GET /api/freestyle/start. @param {Request} request @returns {Promise<Response>} */
     async start(request) {
+      if (!byBrowser(request)) return notByBrowser();
       const system = systemUrl();
       if (system === null) return redirect(signInPath);
       if (!system) return noAddress();
