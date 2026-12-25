@@ -29,12 +29,27 @@ import (
 //   - a later module before B-01 ever built: refused.
 //
 // How the layout looks is fitt-build's references/system-modules.md.
+//
+// A Freestyle module (F-01, F-02, …) is none of these: it is an app of its own that
+// the customer opens from the system's menu. Its job is queued on its own project, so
+// "has built" is about the F itself and B-01 has no say:
+//
+//   - its first build: a normal build, told that people come in through the main app.
+//   - once it has built: an edit of its own repo, the new prototype under
+//     incoming/<code>/. A normal build would start the repo and its migration history
+//     over, and the customer's data in it could not be migrated.
+//
+// How an F lets people in is fitt-build's references/freestyle-apps.md.
 
 // systemModeName is the payload mode the API gives a system request.
 const systemModeName = "system_module"
 
 // systemReference is the fitt-build reference holding the layout rules.
 const systemReference = "references/system-modules.md"
+
+// freestyleReference is the fitt-build reference for an F and for the main app's
+// Freestyle group.
+const freestyleReference = "references/freestyle-apps.md"
 
 type systemModule struct {
 	Code      string `json:"code"`
@@ -61,23 +76,28 @@ func (s *systemPayload) isBase() bool {
 	return false
 }
 
-// incomingDir is where a module's prototype waits in the system repo's work dir.
+// isFreestyle reports whether the request's module is an app of its own.
+func (s *systemPayload) isFreestyle() bool {
+	return strings.HasPrefix(s.Module.Code, "F-")
+}
+
+// incomingDir is where a module's prototype waits in the work dir of the repo it goes into.
 func incomingDir(code string) string {
 	return "incoming/" + strings.ToLower(code)
 }
 
 // systemPlan turns a parsed system job into the build it runs as. everBuilt
-// says whether the job's project — the base — has a successful build.
+// says whether the job's project — the base, or an F's own — has a successful build.
 func systemPlan(spec payloadSpec, everBuilt bool) (payloadSpec, error) {
 	sys := spec.System
 	if sys == nil {
 		return spec, nil
 	}
 	if !everBuilt {
-		if !sys.isBase() {
+		if !sys.isBase() && !sys.isFreestyle() {
 			return spec, fmt.Errorf("ระบบ %s ยังไม่มี B-01 ที่ build สำเร็จ — ส่ง B-01 ให้สำเร็จก่อน แล้วส่งโมดูล %s ใหม่", sys.Name, sys.Module.Code)
 		}
-		return spec, nil // B-01's first build: harnessPrompt adds the layout
+		return spec, nil // a first build: harnessPrompt adds B-01's layout, or an F's note
 	}
 	if len(spec.Files) != 1 {
 		return spec, errors.New("the module's prototype zip did not arrive; nothing to add to the system")
@@ -87,7 +107,9 @@ func systemPlan(spec payloadSpec, everBuilt bool) (payloadSpec, error) {
 	out := spec
 	out.Mode = "edit"
 	out.Files = []buildstep.FileEntry{{Path: zip, Content: spec.Files[0].Content}}
-	out.Change = moduleChange(sys, zip)
+	if out.Change = moduleChange(sys, zip); sys.isFreestyle() {
+		out.Change = freestyleChange(sys, zip)
+	}
 	out.Prompt = out.Change
 	return out, nil
 }
@@ -139,8 +161,45 @@ func systemLayoutNote(sys *systemPayload) string {
 		"Only this module's screens are built now; the menu lists the modules the app contains, and later builds add the others."
 }
 
+// freestyleFor is what the build's app is as a Freestyle module: what the request says, or
+// for any other build of it what its repository says. Nil for every other app.
+func freestyleFor(spec payloadSpec, workDir string) (*buildstep.Freestyle, error) {
+	sys := spec.System
+	if sys == nil {
+		return buildstep.ReadFreestyle(workDir)
+	}
+	if !sys.isFreestyle() {
+		return nil, nil
+	}
+	return &buildstep.Freestyle{Code: sys.Module.Code, Name: sys.Module.Name, System: sys.Name}, nil
+}
+
+// freestyleNote is what an F's first build adds to the harness prompt.
+func freestyleNote(sys *systemPayload) string {
+	return "\n\nFREESTYLE MODULE: this app is " + sys.Module.Code + " \"" + sys.Module.Name + "\" of the customer system \"" + sys.Name + "\". " +
+		"It is an app of its own, with its own repository, its own database, its own look and its own install. " +
+		"The customer opens it from the menu of the system's main app, which is another application and is not in this repository. " +
+		"All the two share is who the person is: people come in through the main app, and this app keeps one reserve administrator of its own. " +
+		"Build that entrance as the fitt-build skill's " + freestyleReference + " describes for the F app. " +
+		"Read no other module's data and build no module menu. " + buildstep.FreestyleFile + " at the root holds the module's code, name and system; it is CRN's file."
+}
+
+// freestyleChange is the edit instruction for an F that has built before. Like
+// moduleChange it is one item to CRN's item split.
+func freestyleChange(sys *systemPayload, zip string) string {
+	code := sys.Module.Code
+	return "อัปเดตแอป " + code + " " + sys.Module.Name + " ของระบบ " + sys.Name + "\n\n" +
+		"This repository is " + code + " \"" + sys.Module.Name + "\", a Freestyle module of the customer system \"" + sys.Name + "\": an app of its own, with its own database, that the customer opens from the system's menu. " +
+		"Its newest FITT Builder prototype is the zip at " + zip + ". Extract it in that folder, read its docs/BRD.md and docs/PRD.md, and bring this app up to date with it:\n" +
+		"- Change only what differs. Keep the app's data, accounts and migration history: what the prototype adds comes as new migrations, and nothing already stored is dropped.\n" +
+		"- People come in through the system's main app, as the fitt-build skill's " + freestyleReference + " describes for the F app. Add that entrance if the app does not have it yet: an app that was built before it became a Freestyle module still has only a sign-in of its own.\n" +
+		"- It stays an app of its own: it reads no other module's data and has no module menu.\n" +
+		"- Delete " + path.Dir(zip) + " when the app is up to date; CRN removes incoming/ before it commits in any case.\n"
+}
+
 // everBuilt reports whether the project has a successful build: for a system
-// job's base project, whether the system repo exists to add a module to.
+// job's base project, whether the system repo exists to add a module to; for an
+// F's own, whether its app does.
 func (m *manager) everBuilt(ctx context.Context, projectID uuid.UUID) (bool, error) {
 	traces, err := m.store.ListBuildTraces(ctx, projectID)
 	if err != nil {
@@ -154,7 +213,7 @@ func (m *manager) everBuilt(ctx context.Context, projectID uuid.UUID) (bool, err
 	return false, nil
 }
 
-// writeIncoming puts the module's prototype into the system repo's work dir,
+// writeIncoming puts the module's prototype into the work dir of the repo it goes into,
 // replacing whatever an earlier run left under incoming/.
 func writeIncoming(workDir string, files []buildstep.FileEntry) error {
 	if err := dropIncoming(workDir); err != nil {

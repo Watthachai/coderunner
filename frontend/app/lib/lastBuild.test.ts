@@ -121,6 +121,9 @@ test("a trace with no steps recorded gives no timeline", () => {
 
 test("the kind of build, what it delivered and short times", () => {
   assert.deepEqual(buildKind(build18), { label: "Module B-02 added", tone: "module" });
+  // An F module is an app of its own: nothing is added to the system's app.
+  assert.deepEqual(buildKind({ mode: "build", module_code: "F-01" }), { label: "App F-01 built", tone: "module" });
+  assert.deepEqual(buildKind({ mode: "edit", module_code: "F-01" }), { label: "App F-01 updated", tone: "module" });
   assert.deepEqual(buildKind({ mode: "edit" }), { label: "Edit", tone: "edit" });
   assert.deepEqual(buildKind({ mode: "build" }), { label: "Fresh build", tone: "fresh" });
 

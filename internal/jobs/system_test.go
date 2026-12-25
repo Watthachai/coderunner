@@ -23,6 +23,7 @@ import (
 
 const baseID = "11111111-1111-1111-1111-111111111111"
 const bomID = "22222222-2222-2222-2222-222222222222"
+const roomsID = "33333333-3333-3333-3333-333333333333"
 
 func systemJobPayload(t *testing.T, code, projectName string) []byte {
 	t.Helper()
@@ -31,8 +32,12 @@ func systemJobPayload(t *testing.T, code, projectName string) []byte {
 		{"code": "B-02", "name": "สูตรการผลิต (BOM)", "project_id": bomID},
 	}
 	name := "บุคคลและเงินเดือน"
-	if code == "B-02" {
+	switch code {
+	case "B-02":
 		name = "สูตรการผลิต (BOM)"
+	case "F-01":
+		name = "จองห้องประชุม"
+		modules = append(modules, map[string]string{"code": code, "name": name, "project_id": roomsID})
 	}
 	raw, err := json.Marshal(map[string]any{
 		"mode":       "system_module",
@@ -139,6 +144,66 @@ func TestALaterModuleBeforeB01EverBuiltIsRefused(t *testing.T) {
 	}
 }
 
+// A Freestyle module is an app of its own, queued on its own project: "the project has
+// built" is then about the F itself, and B-01 has no say.
+func TestAnFsFirstBuildIsANormalBuildOfItsOwnApp(t *testing.T) {
+	spec := parsePayload(systemJobPayload(t, "F-01", "Room Booking"), nil)
+	out, err := systemPlan(spec, false)
+	if err != nil {
+		t.Fatalf("an F waits for nobody: %v", err)
+	}
+	if out.Mode != "" {
+		t.Fatalf("mode = %q, want a normal build (reset + zip)", out.Mode)
+	}
+	if len(out.Files) != 1 || out.Files[0].Path != "module.zip" {
+		t.Errorf("the prototype zip stays at the root for a first build, got %v", paths(out.Files))
+	}
+	prompt := harnessPrompt(out)
+	for _, want := range []string{"F-01", "จองห้องประชุม", "ระบบโรงงานตัวอย่าง", "references/freestyle-apps.md", "freestyle.json",
+		"its own database", "BRD of F-01"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("the first build's prompt lacks %q:\n%s", want, prompt)
+		}
+	}
+	// The layout of the main app, and the modules in it, are not this app's business.
+	for _, not := range []string{"references/system-modules.md", "สูตรการผลิต (BOM)", "Build it in the system layout"} {
+		if strings.Contains(prompt, not) {
+			t.Errorf("the prompt sends an F down the main app's path (%q):\n%s", not, prompt)
+		}
+	}
+}
+
+// An F holds the customer's data and accounts. A normal build would start its repository
+// and its migration history over, so once it has built, sending it again is an edit of it.
+// A project that built on its own before it became an F takes the same path.
+func TestAnFSentAgainEditsItsOwnRepository(t *testing.T) {
+	spec := parsePayload(systemJobPayload(t, "F-01", "Room Booking"), nil)
+	out, err := systemPlan(spec, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Mode != "edit" || len(out.Files) != 1 || out.Files[0].Path != "incoming/f-01/module.zip" {
+		t.Fatalf("mode %q files %v, want an edit with the zip under incoming/f-01/", out.Mode, paths(out.Files))
+	}
+	for _, want := range []string{"F-01", "จองห้องประชุม", "ระบบโรงงานตัวอย่าง", "incoming/f-01/module.zip", "references/freestyle-apps.md",
+		"data, accounts and migration history", "if the app does not have it yet"} {
+		if !strings.Contains(out.Change, want) {
+			t.Errorf("the instruction lacks %q:\n%s", want, out.Change)
+		}
+	}
+	for _, not := range []string{"references/system-modules.md", "(A-01)", "the one app of the customer system"} {
+		if strings.Contains(out.Change, not) {
+			t.Errorf("the instruction sends an F down the main app's path (%q):\n%s", not, out.Change)
+		}
+	}
+	if items := buildstep.SplitChange(out.Change); len(items) != 1 {
+		t.Errorf("the instruction must stay one item, CRN split it into %d", len(items))
+	}
+	if got := firstLine(out.Change); got != "อัปเดตแอป F-01 จองห้องประชุม ของระบบ ระบบโรงงานตัวอย่าง" {
+		t.Errorf("commit subject = %q", got)
+	}
+}
+
 func paths(files []buildstep.FileEntry) []string {
 	out := make([]string, len(files))
 	for i, f := range files {
@@ -200,6 +265,16 @@ func TestIncomingIsReplacedAndNeverLeftBehind(t *testing.T) {
 	}
 }
 
+// systemJob makes the pipeline harness run a system request instead of its plain edit.
+func systemJob(t *testing.T, code string) func(map[string]any) {
+	return func(f map[string]any) {
+		clear(f)
+		if err := json.Unmarshal(systemJobPayload(t, code, "app"), &f); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // The whole job, through the pipeline harness: a module of a system that has built
 // is an edit of the base's branch — on top of what it held, not a fresh force-push —
 // the agent finds the module's prototype under incoming/b-02/, and nothing of it is
@@ -209,18 +284,7 @@ func TestASystemModuleIsAddedToTheBaseRepoAndItsPrototypeNeverCommitted(t *testi
 	var prompt string
 	run := runPipelineWith(t, pipelineOpts{
 		builtBefore: true,
-		payload: func(f map[string]any) {
-			var p map[string]any
-			if err := json.Unmarshal(systemJobPayload(t, "B-02", "app"), &p); err != nil {
-				t.Fatal(err)
-			}
-			for k := range f {
-				delete(f, k)
-			}
-			for k, v := range p {
-				f[k] = v
-			}
-		},
+		payload:     systemJob(t, "B-02"),
 		agent: func(a agentRun) {
 			_, err := os.Stat(filepath.Join(a.spec.WorkDir, "incoming", "b-02", "module.zip"))
 			sawZip = err == nil
@@ -244,5 +308,109 @@ func TestASystemModuleIsAddedToTheBaseRepoAndItsPrototypeNeverCommitted(t *testi
 		if strings.HasPrefix(name, "incoming/") {
 			t.Errorf("the commit holds %s: a module's prototype must never be committed", name)
 		}
+		if name == buildstep.FreestyleFile {
+			t.Errorf("the system's repo holds %s: it is an F's alone", name)
+		}
+	}
+}
+
+// What CRN writes in F-01's repo to say what it is.
+const roomsFreestyle = "{\n  \"code\": \"F-01\",\n  \"name\": \"จองห้องประชุม\",\n  \"system\": \"ระบบโรงงานตัวอย่าง\"\n}"
+
+// An F's first build, the whole job: a new app in its own repo, and freestyle.json there
+// before the agent starts and as CRN wrote it in the commit.
+func TestAnFsFirstBuildShipsItsFreestyleFile(t *testing.T) {
+	var seen, prompt string
+	run := runPipelineWith(t, pipelineOpts{
+		payload: systemJob(t, "F-01"),
+		agent: func(a agentRun) {
+			raw, _ := os.ReadFile(filepath.Join(a.spec.WorkDir, "freestyle.json"))
+			seen, prompt = string(raw), a.spec.Prompt
+			for name, body := range map[string]string{
+				"package.json": `{"name":"app","dependencies":{"next":"16.2.9"}}`, "crn-delivery.json": tlsDelivery, "crn.runtime.json": `{"env":[]}`,
+				"freestyle.json": `{"code":"F-09","name":"the agent's"}`,
+			} {
+				if err := os.WriteFile(filepath.Join(a.spec.WorkDir, name), []byte(body), 0o644); err != nil {
+					t.Error(err)
+				}
+			}
+		},
+	})
+	if !hasStatus(run, "released") {
+		t.Fatalf("no released:\n%s\n%s", events(run), run.logs)
+	}
+	if strings.TrimSpace(seen) != roomsFreestyle {
+		t.Errorf("the agent worked beside %q", seen)
+	}
+	if !strings.Contains(prompt, "FITT Builder export") || !strings.Contains(prompt, "FREESTYLE MODULE") {
+		t.Errorf("not a first build told it is an F:\n%s", prompt)
+	}
+	if got := git(t, run.remote, "show", run.head(t)+":freestyle.json"); got != roomsFreestyle {
+		t.Errorf("committed %q", got)
+	}
+}
+
+// An F sent again: an edit on top of its own branch, the new prototype beside it and
+// nothing of it in the commit.
+func TestAnFSentAgainIsCommittedOnTopOfItsOwnBranch(t *testing.T) {
+	var sawZip bool
+	var prompt string
+	run := runPipelineWith(t, pipelineOpts{
+		builtBefore: true,
+		payload:     systemJob(t, "F-01"),
+		agent: func(a agentRun) {
+			_, err := os.Stat(filepath.Join(a.spec.WorkDir, "incoming", "f-01", "module.zip"))
+			sawZip = err == nil
+			prompt = a.spec.Prompt
+		},
+	})
+	if !hasStatus(run, "released") {
+		t.Fatalf("no released:\n%s\n%s", events(run), run.logs)
+	}
+	if !sawZip || !strings.Contains(prompt, "อัปเดตแอป F-01") {
+		t.Errorf("the agent did not get the new prototype (zip %v):\n%s", sawZip, prompt)
+	}
+	head := run.head(t)
+	if parent := git(t, run.remote, "rev-parse", head+"^"); parent != run.seed {
+		t.Errorf("not committed on top of the F's branch (parent %s, seed %s): its history would start over", parent, run.seed)
+	}
+	if got := git(t, run.remote, "show", head+":freestyle.json"); got != roomsFreestyle {
+		t.Errorf("an app that was built before it became an F is not told what it is: %q", got)
+	}
+	if strings.Contains(git(t, run.remote, "ls-tree", "-r", "--name-only", head), "incoming/") {
+		t.Errorf("the prototype was committed")
+	}
+}
+
+// A later edit of an F comes as any edit does, with nothing about a system: its repo says
+// what it is, and goes on saying it whatever the agent does.
+func TestALaterEditOfAnFKeepsItsFreestyleFile(t *testing.T) {
+	run := runPipelineWith(t, pipelineOpts{
+		seed: map[string]string{buildstep.FreestyleFile: roomsFreestyle + "\n"},
+		agent: func(a agentRun) {
+			if err := os.Remove(filepath.Join(a.spec.WorkDir, "freestyle.json")); err != nil {
+				t.Error(err)
+			}
+		},
+	})
+	if !hasStatus(run, "released") {
+		t.Fatalf("no released:\n%s\n%s", events(run), run.logs)
+	}
+	if got := git(t, run.remote, "show", run.head(t)+":freestyle.json"); got != roomsFreestyle {
+		t.Errorf("committed %q", got)
+	}
+}
+
+// A freestyle.json that does not say what it must stops the build before the agent runs.
+func TestAnEditOfARepoWithABrokenFreestyleFileDoesNotStart(t *testing.T) {
+	run := runPipelineWith(t, pipelineOpts{
+		seed:  map[string]string{buildstep.FreestyleFile: "{"},
+		agent: func(agentRun) {},
+	})
+	if hasStatus(run, "released") || run.agentRan {
+		t.Errorf("released %v, agent ran %v", hasStatus(run, "released"), run.agentRan)
+	}
+	if !strings.Contains(run.logs, "freestyle.json") {
+		t.Errorf("the log does not name the file:\n%s", run.logs)
 	}
 }

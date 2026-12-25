@@ -615,8 +615,9 @@ func (m *manager) runJob(ctx context.Context, job *domain.Job) {
 	spec := parsePayload(job.Payload, m.logger)
 
 	// A module of a customer system: B-01's first build, or a module edit of the
-	// system repo once it has built, or refused (system.go). Decided now, not when
-	// queued: a module sent right behind B-01 finds B-01 built by the time it runs.
+	// system repo once it has built, or refused; an F builds or edits its own app
+	// (system.go). Decided now, not when queued: a module sent right behind B-01
+	// finds B-01 built by the time it runs.
 	if spec.System != nil {
 		built, err := m.everBuilt(ctx, job.ProjectID)
 		if err != nil {
@@ -863,6 +864,18 @@ func (m *manager) runJob(ctx context.Context, job *domain.Job) {
 		claudePrompt += appVersionPrompt
 	}
 
+	// What a Freestyle module is (freestyle.json) is CRN's file too, and stays with its repo:
+	// a later edit of the app carries no system block (system.go).
+	freestyle, err := freestyleFor(spec, workDir)
+	if err == nil && freestyle != nil {
+		err = buildstep.WriteFreestyle(workDir, *freestyle)
+	}
+	if err != nil {
+		log.Error("freestyle module file", "err", err)
+		m.finishFailed(ctx, job, "the file that says which Freestyle module this is: "+err.Error(), meta)
+		return
+	}
+
 	// --- run Claude Code (optional) ---
 	var result domain.RunResult
 	if m.runClaude {
@@ -980,6 +993,12 @@ func (m *manager) runJob(ctx context.Context, job *domain.Job) {
 	if err := buildstep.WriteAppVersion(workDir, stamp); err != nil {
 		m.finishFailed(ctx, job, "app version: "+err.Error(), meta)
 		return
+	}
+	if freestyle != nil {
+		if err := buildstep.WriteFreestyle(workDir, *freestyle); err != nil {
+			m.finishFailed(ctx, job, "the file that says which Freestyle module this is: "+err.Error(), meta)
+			return
+		}
 	}
 
 	// Scaffold a zero-setup runner (docker-compose + QUICKSTART) for DB-backed
@@ -1978,7 +1997,7 @@ func resetWorkspace(workDir, uniq string, logger *slog.Logger) error {
 // build has no commit).
 type traceMeta struct {
 	mode   string
-	module string // the module a system_module build adds ("B-02"), "" otherwise
+	module string // the module a system_module build adds ("B-02") or is ("F-01"), "" otherwise
 	commit string
 	branch string
 	remote string
@@ -2614,7 +2633,9 @@ func (m *manager) injectSkills(ctx context.Context, workDir string) error {
 func harnessPrompt(spec payloadSpec) string {
 	system := ""
 	if spec.System != nil {
-		system = systemLayoutNote(spec.System)
+		if system = systemLayoutNote(spec.System); spec.System.isFreestyle() {
+			system = freestyleNote(spec.System)
+		}
 	}
 	if spec.Idea == "" && spec.BRD == "" && spec.PRD == "" {
 		return "Use the fitt-build skill and its delivery checks.\n\n" + spec.Prompt + system

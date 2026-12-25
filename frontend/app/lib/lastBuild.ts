@@ -61,6 +61,7 @@ export function deliveredLabel(t: TraceSummary): string {
 
 /** The chip naming what kind of build it was. */
 export function buildKind(t: TraceSummary): { label: string; tone: "module" | "edit" | "fresh" } {
+  if (t.module_code?.startsWith("F-")) return { label: `App ${t.module_code} ${t.mode === "edit" ? "updated" : "built"}`, tone: "module" };
   if (t.module_code) return { label: `Module ${t.module_code} added`, tone: "module" };
   if (t.mode === "edit") return { label: "Edit", tone: "edit" };
   return { label: "Fresh build", tone: "fresh" };
